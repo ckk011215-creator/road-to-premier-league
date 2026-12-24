@@ -115,10 +115,12 @@ def score(path, q, c):
             for name, cost in (("不計收費", 0.), ("每邊 0.05%", .0005), ("每邊 0.10%", .001)):
                 v, turn = dropout(G, C, first, last, cost); u[name] = yearly(v)
             r["qlib"]["portfolio"][n] = u | dict(turnover=turn, equal=yearly(even), index=yearly(C[first + 1:last + 1, -1] / C[first:last, -1] - 1))
-    if c:
-        w = np.concatenate([np.load(f) for f in c]); k = w[:, 0].astype(int); p = np.full(len(t), np.nan); p[k] = w[:, 3]; when = full_spans | {"推出之後（2025-11 起）": ("2025-11-01", "2027-01-01")}; y = np.load(f"{path}/y20.npy").astype(float); r["chronos"] = dict(link={"20 日": link(p, y, 1, when)}, top2=X.Desk(path, None, LAST, SPANS | {"推出之後（2025-11 起）": (2025, LAST)}).test(np.where(days[t] >= "2025-11-01", p, np.nan))["推出之後（2025-11 起）"], direction={}, matched=matched(p, y, when, 5)); r["chronos"]["top2"] = d.test(p) | {"推出之後（2025-11 起）": r["chronos"]["top2"]}
+    if c:                                                                                       # 分三段：推出之後才是乾淨的證據
+        w = np.concatenate([np.load(f) for f in c]); k = w[:, 0].astype(int); p = np.full(len(t), np.nan); p[k] = w[:, 3]; y = np.load(f"{path}/y20.npy").astype(float); when = {"2013 至 2020": ("2013-01-01", "2021-01-01"), "2021-01 至 2025-10": ("2021-01-01", "2025-11-01"), "推出之後（2025-11 起）": ("2025-11-01", "2027-01-01")}
+        wide = X.Desk(path, None, LAST, {"": (2013, LAST)}); u = r["chronos"] = dict(link={"20 日": link(p, y, 5, when)}, matched=matched(p, y, when, 5), top2={}, chance={}, direction={})
         for n, (a, b) in when.items():
-            g = np.isfinite(p) & np.isfinite(y) & full & (days[t] >= a) & (days[t] < b); r["chronos"]["direction"][n] = dict(cases=int(g.sum()), right=float(((p[g] > 0) == (y[g] > 0)).mean()), says_up=float((p[g] > 0).mean()), up=float((y[g] > 0).mean()))
+            g = np.isfinite(p) & full & (days[t] >= a) & (days[t] < b); u["top2"][n] = wide.test(np.where(g, p, np.nan))[""]; x = [wide.test(np.where(g, np.random.default_rng(s).random(len(t)), np.nan))[""] for s in range(20)]; u["chance"][n] = {m: float(np.mean([q[m] for q in x])) for m in x[0]}
+            g &= np.isfinite(y); u["direction"][n] = dict(cases=int(g.sum()), right=float(((p[g] > 0) == (y[g] > 0)).mean()), says_up=float((p[g] > 0).mean()), up=float((y[g] > 0).mean()))
     return r
 
 
