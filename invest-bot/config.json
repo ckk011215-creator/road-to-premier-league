@@ -1,0 +1,25 @@
+{
+  "mode": "paper",
+  "broker": "local",
+  "data": ["yahoo"],
+  "starting_cash": 10000,
+  "max_capital": 10000,
+  "dividend_tax": 0.30,
+  "strategy": {
+    "budgets": { "SPY": 0.35, "EFA": 0.15, "IEF": 0.30, "GLD": 0.15, "DBC": 0.05 },
+    "lookbacks": [63, 126, 189, 252],
+    "check_every_sessions": 5,
+    "band": 0.02,
+    "cash_symbol": "SGOV",
+    "cash_reserve": 0.01,
+    "whole_shares": false
+  },
+  "costs": { "default": 0.001, "SGOV": 0.0002 },
+  "risk": {
+    "halt_drawdown": 0.12,
+    "pause_daily_loss": 0.04,
+    "max_daily_turnover": 1.5,
+    "max_orders_per_day": 15,
+    "min_order": 5
+  }
+}

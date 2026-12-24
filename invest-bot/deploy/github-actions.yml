@@ -1,0 +1,31 @@
+# 範本：每個交易日自動執行一次模擬盤。這個檔案放在這裏不會自動運行。
+# 用法：把 invest-bot 的內容放到一個「私人」倉庫的根目錄，再把本檔案複製到 .github/workflows/safebot.yml
+name: SafeBot 模擬盤
+on:
+  schedule:
+    - cron: "30 17 * * 1-5"   # UTC 17:30，即紐約中午過後；GitHub 排程可能延遲，仍會在交易時段內
+  workflow_dispatch:
+permissions:
+  contents: write             # 用來儲存 bot 的狀態檔
+concurrency:
+  group: safebot              # 同一時間只運行一個
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m safebot run
+        env:
+          SAFEBOT_WEBHOOK: ${{ secrets.SAFEBOT_WEBHOOK }}
+      - name: 儲存狀態
+        if: always()
+        run: |
+          git config user.name safebot
+          git config user.email safebot@users.noreply.github.com
+          git add -f state
+          git diff --cached --quiet || (git commit -m "模擬盤紀錄" && git push)
