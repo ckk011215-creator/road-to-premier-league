@@ -1,0 +1,55 @@
+"""「十隻分開買」虛擬交易的測試。需要 research/requirements.txt 的套件；沒有安裝就略過。"""
+import os, sys, unittest
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__))]
+import test_win_next as base
+from test_win_rate import cut, world
+if base.D is not None:
+    import numpy as np
+    import forward_short as F, forward_ten as W, win_steady as Y
+
+
+@unittest.skipIf(base.D is None, "未安裝研究用套件")
+class Ten(base.Sample):
+    def small(self, T=760, sets=3, start=600, **k):
+        b = base.D.prepare(cut(world(760, 240, 21), T)); return b, W.tell(b, self.S[:, :T], str(self.b.days[start]), sets, **k)
+
+    def test_same_stocks_as_the_frozen_version(self):
+        """每日排名最前的兩隻，與已經凍結的低沽空版相同。"""
+        b, f = self.b, base.X.json.load(open(f"{base.X.HERE}/results/win_rate_short.json"))["forward"]; s, can = W.signal(b, self.S); rows = F.record(b, self.S, f, str(b.days[740]), 160)[0]
+        for t in range(740, 760):
+            i = np.flatnonzero(can[t - 1]); best = i[np.argsort(s[t - 1, i], kind="stable")[:2]]; self.assertEqual([str(b.names[j]) for j in best if b.trade[t, j]], [x["ticker"] for x in rows if x["bought"] == str(b.days[t])])
+
+    def test_added_days_do_not_change_the_account(self):
+        b = self.b; s, can = W.signal(b, self.S); pn = SimpleNamespace(T=760, AC=b.AC.astype(float), AO=b.AO.astype(float), AH=b.AH.astype(float), AL=b.AL.astype(float), PX=b.PX.astype(float), trade=b.trade, last=b.last)
+        for way in W.WAYS.values():
+            more = way["hold"] + 5; pad = lambda x, v: np.concatenate([x, np.full((more, x.shape[1]), v)]); v, sold, have, nxt = W.account(W.longer(b, more), 760, pad(s, np.nan), pad(can, False), 600, way, .002); w, log = Y.ladder(pn, s, can, None, 600, way["step"], k=10, hold=way["hold"], fee=(.002, 0.))
+            np.testing.assert_allclose(v, w / (W.R.CAPITAL * W.R.FX)); self.assertEqual([x[:3] for x in sold], [x[:3] for x in log]); self.assertEqual(len(have) + len(nxt), 10 + sum(x[1] == 760 for x in have)); days = [x[0] for x in sorted(sold + have)][:10]; self.assertEqual(days[0], 600); self.assertEqual([d - 600 for d in days], [n * way["step"] for n in range(10)])
+            self.assertTrue(all(x[1] - x[0] >= way["hold"] for x in sold if b.last[x[2]] >= 759)); one = {(x[0], x[2]) for x in have}; self.assertEqual(len({i for _, i in one}), len(have))
+
+    def test_random_scores_never_change(self):
+        """加入新的日子或新的公司之後，已經抽出的評分不變。"""
+        b = self.b; can = W.signal(b, self.S)[1]; a = W.luck(b, can, 700, 1); part = W.luck(b, can[:730], 700, 1); np.testing.assert_array_equal(a[:730], part); more = SimpleNamespace(days=b.days, names=np.r_[["AAA"], b.names]); wide = np.c_[np.zeros(len(can), bool), can]; np.testing.assert_array_equal(W.luck(more, wide, 700, 1)[:, 1:], a); self.assertTrue((np.isfinite(a[700:]) == can[700:]).all()); self.assertFalse(np.array_equal(a, W.luck(b, can, 700, 2), equal_nan=True))
+
+    def test_earlier_trades_stay_the_same(self):
+        full, part = self.small()[1], self.small(720)[1]
+        for n in W.WAYS:
+            a, b = full["ways"][n], part["ways"][n]; self.assertEqual(a["trades"][:len(b["trades"])], b["trades"]); held = {(x["bought"], x["ticker"]) for x in b["holding"]}; later = {(x["bought"], x["ticker"]) for x in a["trades"] + a["holding"]}; self.assertLessEqual(held, later); nxt = str(self.b.days[720]); self.assertEqual({(nxt, x) for x in b["next"]["buy"]} - later, set()); self.assertEqual({(x["sold"], x["ticker"]) for x in a["trades"] if x["sold"] == nxt}, {(nxt, x) for x in b["next"]["sell"]})
+
+    def test_report(self):
+        b, r = self.small(judge="2000-01-01"); self.assertEqual(r["days"], 160); m = b.AC[:, b.spy]; self.assertAlmostEqual(r["market"]["gain"], m[-1] / b.AO[600, b.spy] - 1, places=5); self.assertEqual(len(r["lowest"]), 12)
+        for n, v in r["ways"].items():
+            x, y = (v["fees"][f] for f in W.FEES); self.assertGreater(x["gain"], y["gain"]); self.assertEqual(x["sold"], len(v["trades"])); self.assertLessEqual(x["random"]["10"], x["random"]["90"]); self.assertEqual(len(v["holding"]) + len(v["next"]["buy"]), 10 + len(v["next"]["sell"])); self.assertEqual(set(r["verdict"][n]), {"回報高過隨機評分的中位數", "勝率高過隨機評分"})
+        self.assertIsNone(self.small()[1]["verdict"])
+
+    def test_before_the_first_day(self):
+        """開始日之前，只列出第一個開市日要買的一隻。"""
+        b, r = self.small(600); self.assertEqual(r["days"], 0); self.assertNotIn("market", r); s, can = W.signal(b, self.S[:, :600]); i = np.flatnonzero(can[-1]); best = str(b.names[i[np.argmin(s[-1, i])]])
+        for v in r["ways"].values():
+            self.assertEqual(v["next"], dict(sell=[], buy=[best])); self.assertEqual(v["trades"] + v["holding"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
