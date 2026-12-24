@@ -1,5 +1,6 @@
 """第八十一輪：讓程式自己演化出選股公式（進化演算法，又稱遺傳編程）。規則在計算之前寫在 WIN_RATE.md。
-用法：python win_evolve.py grow  --data 資料夾 --out 資料夾 --keep 資料夾 --seed 1 [--mixed]    演化一次；--mixed：先把每日的回報在公司之間隨機調亂，作為對照
+用法：python win_evolve.py pack  --data 資料夾 --out 資料夾 --keep 資料夾                       整理資料，只需要一次
+      python win_evolve.py grow  --keep 資料夾 --seed 1 [--mixed]                              演化一次；--mixed：先把每日的回報在公司之間隨機調亂，作為對照
       python win_evolve.py judge --data 資料夾 --out 資料夾 --keep 資料夾                       揀選一條公式，再用確認段比較
 資料夾由 win_data.py 及 win_short.py 產生。結果寫入 results/win_rate_evolve.json。
 一條公式是一棵樹：整數代表第幾項資料；其他是（運算, 部分, 部分…）。每項資料先轉為當日名次，再減 0.5，所以 0 就是中間。"""
@@ -176,11 +177,25 @@ def world(data, out):
 
 
 def grids(p, can, x, seed=None):
-    r = {k: Grid(x, can & np.isfinite(p.y[HOLD]), sample(p.b.days, *z), p.y[HOLD]) for k, z in SPANS.items()}; return r if seed is None else {k: g.mix(seed * 10 + j) for j, (k, g) in enumerate(r.items())}
+    r = {k: Grid(x, can & np.isfinite(p.y[HOLD]), sample(p.b.days, *z), p.y[HOLD]) for k, z in SPANS.items()}; return r if seed is None else {k: g.mix(mixer(seed, k)) for k, g in r.items()}
 
 
-def grow(data, out, keep, seed, mixed):
-    t0 = time.time(); os.makedirs(keep, exist_ok=True); g = grids(*world(data, out), seed if mixed else None)[GROW]; now, story, memo = evolve(g, seed, tell=lambda k, s: print(seed, k, {a: round(b, 2) for a, b in s.items()}, round(time.time() - t0), "秒", flush=True))
+def mixer(seed, span):
+    """調亂回報用的種子，每段不同。"""
+    return seed * 10 + list(SPANS).index(span)
+
+
+def pack(data, out, keep):
+    """把演化段的資料存成一個小檔案，令每次演化不用再載入全部股價。"""
+    os.makedirs(keep, exist_ok=True); g = grids(*world(data, out))[GROW]; np.savez(f"{keep}/grid.npz", **{k: np.array(v) for k, v in vars(g).items()})
+
+
+def unpack(keep):
+    z = np.load(f"{keep}/grid.npz"); g = object.__new__(Grid); g.__dict__.update({k: z[k] for k in z.files}); g.names = [str(n) for n in g.names]; return g
+
+
+def grow(keep, seed, mixed):
+    t0 = time.time(); g = unpack(keep); g = g.mix(mixer(seed, GROW)) if mixed else g; now, story, memo = evolve(g, seed, tell=lambda k, s: print(seed, k, {a: round(b, 2) for a, b in s.items()}, round(time.time() - t0), "秒", flush=True))
     json.dump(dict(mixed=mixed, story=story, formulas=different(now, g)), open(f"{keep}/{seed}.json", "w"), ensure_ascii=False)
 
 
@@ -215,8 +230,10 @@ def decide(r):
 
 
 if __name__ == "__main__":
-    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["grow", "judge"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--keep", required=True); ap.add_argument("--seed", type=int, default=1); ap.add_argument("--mixed", action="store_true"); a = ap.parse_args()
-    if a.stage == "grow":
-        grow(a.data, a.out, a.keep, a.seed, a.mixed)
+    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["pack", "grow", "judge"]); ap.add_argument("--data"); ap.add_argument("--out"); ap.add_argument("--keep", required=True); ap.add_argument("--seed", type=int, default=1); ap.add_argument("--mixed", action="store_true"); a = ap.parse_args()
+    if a.stage == "pack":
+        pack(a.data, a.out, a.keep)
+    elif a.stage == "grow":
+        grow(a.keep, a.seed, a.mixed)
     else:
         r = judge(a.data, a.out, a.keep); json.dump(r, open(f"{HERE}/results/win_rate_evolve.json", "w"), ensure_ascii=False, indent=1); print(json.dumps(r, ensure_ascii=False, indent=1))

@@ -1,5 +1,6 @@
 """第八十一輪的測試。需要 research/requirements.txt 的套件；沒有安裝就略過。"""
-import os, sys, unittest
+import os, sys, tempfile, unittest
+from unittest import mock
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__))]
 import test_win_next as base
@@ -54,6 +55,11 @@ class Evolve(base.Sample):
         """回報跟隨「第 3 項減第 1 項」時要找得到，新日子一樣有效；沒有規律時，新日子的 t 值應該接近 0。"""
         x, ok, y, _ = self.grid(400, 60); r = lambda k: x[f"資料 {k}"]; good = y + .02 * (r(3) - r(1)); a, b = (W.Grid(x, ok, d, good) for d in (np.arange(200), np.arange(200, 400))); now, story, memo = W.evolve(a, 1, size=60, gens=6); self.assertEqual(len(now), 60); self.assertEqual(len({repr(f) for f in now}), 60); self.assertTrue(all(W.parts(f) <= 15 for f in now)); self.assertTrue((np.diff([s["best"] for s in story]) >= 0).all()); self.assertTrue({3, 1} & {q for q in map(lambda s: W.at(now[0], s), W.spots(now[0])) if isinstance(q, int)}); self.assertGreater(W.mark(now[0], b), 5)
         self.assertEqual([repr(f) for f in W.evolve(a, 1, size=60, gens=6)[0]], [repr(f) for f in now]); a, b = (W.Grid(x, ok, d, y) for d in (np.arange(200), np.arange(200, 400))); f = W.evolve(a, 2, size=60, gens=6)[0][0]; self.assertGreater(W.mark(f, a), 1); self.assertLess(abs(W.mark(f, b)), 2.5)
+
+    def test_packing_changes_nothing(self):
+        p = self.pool(); can = p.can & (p.b.DV > 0); x = W.items(p.b, p.S); spans = {W.GROW: ("2011-03-01", "2011-12-01"), W.CHOOSE: ("2011-12-01", "2012-04-01"), W.NEW: ("2012-04-01", "2012-11-01")}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(W, "world", lambda *_: (p, can, x)), mock.patch.object(W, "SPANS", spans):
+            W.pack("", "", d); a, b = W.unpack(d), W.grids(p, can, x)[W.GROW]; self.assertEqual(a.names, b.names); f = ("如果", 3, ("加", 1, 20), ("名次", 5)); np.testing.assert_array_equal(a.gap(W.value(f, a)), b.gap(W.value(f, b))); np.testing.assert_array_equal(a.mix(W.mixer(101, W.GROW)).y, W.grids(p, can, x, 101)[W.GROW].y); self.assertEqual(len({W.mixer(s, k) for s in W.MIXED for k in spans}), 9)
 
     def test_different_formulas(self):
         _, _, _, g = self.grid(); q = W.different([0, ("加", 0, 0), ("名次", 0), 1, ("加", 0, ("乘", 1, ("乘", 1, 1))), ("相反", 0)], g); self.assertEqual(q, [0, 1, ("相反", 0)]); self.assertEqual(len(W.different(list(range(6)), g, top=2)), 2)
