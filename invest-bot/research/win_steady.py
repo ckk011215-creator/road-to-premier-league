@@ -1,7 +1,8 @@
-"""短線勝率研究，第五、六輪改進：分開日子買入、分散行業；三項資料合計。規則見 WIN_RATE.md。
+"""短線勝率研究，第五、六、九輪改進：分開日子買入、分散行業；三項資料合計；更平穩的股票及多一兩隻。規則見 WIN_RATE.md。
 
 用法：python win_steady.py ladder --data win_data 的輸出 --out win_filings 的輸出 --span old 或 new      第五輪：更穩守的買入方法
       python win_steady.py three  --data … --out …                                                  第六輪：三項資料合計，持有 60 日
+      python win_steady.py calmer --data … --out … --span old 或 new                                第九輪：更平穩的股票、多一兩隻股票
 """
 import argparse, fcntl, heapq, json, os, warnings
 import numpy as np
@@ -9,6 +10,7 @@ import win_blend as B, win_data as D, win_filings_test as T, win_rate as R, win_
 
 HERE = os.path.dirname(os.path.abspath(__file__)); HOLD, STEP, SHIFTS = 60, 30, 60           # 持有日數；兩注相隔的日數；由幾多個不同日子開始
 WAYS = {"原本": (0, False), "分開日子": (STEP, False), "不同行業": (0, True), "兩樣都做": (STEP, True)}
+CALM, SIZES, NOW = (.5, .3, .2), (2, 3, 4), "最平穩 50%，2 隻"
 
 
 def ladder(pn, score, can, kind, start, step=0, spread=False, k=2, hold=HOLD, capital=R.CAPITAL):
@@ -35,16 +37,16 @@ def ladder(pn, score, can, kind, start, step=0, spread=False, k=2, hold=HOLD, ca
     return V.sum(0), log
 
 
-def look(pn, score, can, kind, first, step, spread, shifts=SHIFTS):
+def look(pn, score, can, kind, first, step, spread, shifts=SHIFTS, k=2):
     """由 shifts 個相鄰的日子分別開始。全部由最後一注買入那日起計，所以沒有買齊之前的日子不計。"""
-    i0 = int(np.searchsorted(pn.days, first)); r = []
+    i0 = int(np.searchsorted(pn.days, first)); r = []; ready = max(step * (k - 1) - 1, 0)
     for j in range(shifts):
-        v, log = ladder(pn, score, can, kind, i0 + j, step, spread); v = v[max(step - 1, 0):] / v[max(step - 1, 0)]; w = np.array([x[4] for x in log]); year = v[252:] / v[:-252] - 1; r.append(dict(total=v[-1] - 1, yearly=v[-1] ** (252 / len(v)) - 1, drawdown=(v / np.maximum.accumulate(v) - 1).min(), net_win=(w > 0).mean(), net=w.mean(), trades=len(w), good_year=(year > 0).mean(), bad_year=np.quantile(year, .1)))
+        v, log = ladder(pn, score, can, kind, i0 + j, step, spread, k); v = v[ready:] / v[ready]; w = np.array([x[4] for x in log]); year = v[252:] / v[:-252] - 1; r.append(dict(total=v[-1] - 1, yearly=v[-1] ** (252 / len(v)) - 1, drawdown=(v / np.maximum.accumulate(v) - 1).min(), net_win=(w > 0).mean(), net=w.mean(), trades=len(w), good_quarter=(v[60:] > v[:-60]).mean(), good_year=(year > 0).mean(), bad_year=np.quantile(year, .1)))
     return {m: float(np.mean([x[m] for x in r])) for m in r[0]} | dict(worst_tenth=float(np.quantile([x["total"] for x in r], .1)), best_tenth=float(np.quantile([x["total"] for x in r], .9)), worst_drawdown=float(min(x["drawdown"] for x in r)))
 
 
-def prepare(data, out, until=None):
-    pn = R.Panel(data, until); s = H.ratio(np.load(f"{out}/short.npy")[:, :pn.T].astype(float)); return pn, s, pn.full & np.isfinite(s) & H.moving(pn.AC) & (pn.grid(np.load(f"{data}/r_vol60.npy").astype(float)) <= .5)
+def prepare(data, out, until=None, calm=.5):
+    pn = R.Panel(data, until); s = H.ratio(np.load(f"{out}/short.npy")[:, :pn.T].astype(float)); return pn, s, pn.full & np.isfinite(s) & H.moving(pn.AC) & (pn.grid(np.load(f"{data}/r_vol60.npy").astype(float)) <= calm)
 
 
 def rounds(data, out, span):
@@ -57,6 +59,22 @@ def choose(old, new=None):
     ok = {n: old[n] for n in WAYS if old[n]["net_win"] >= old["原本"]["net_win"] - .01}; best = max(ok, key=lambda n: ok[n]["drawdown"]); r = dict(chosen=best)
     if new:
         a, b = new[best], new["原本"]; r["checks"] = {"最大跌幅較小": a["drawdown"] > b["drawdown"], "勝率沒有低超過 1 點": a["net_win"] >= b["net_win"] - .01, "每年回報沒有低超過 1 點": a["yearly"] >= b["yearly"] - .01}; r["result"] = "採用" if best != "原本" and all(r["checks"].values()) else "保留原本做法"
+    return r
+
+
+def calmer(data, out, span):
+    """第九輪：三個平穩程度 × 三個隻數，每注相隔 60 ÷ 隻數 日買入。"""
+    first, until = H.SPLIT[span]; r = {}
+    for c in CALM:
+        pn, s, can = prepare(data, out, until, c); r |= {f"最平穩 {100 * c:.0f}%，{k} 隻": look(pn, s, can, None, first, HOLD // k, False, k=k) for k in SIZES}
+    return r
+
+
+def steadier(old, new=None):
+    """第九輪登記的規則：每年回報不可以低超過 3 點，選任何一年賺錢機會最高的；相差少於 0.5 點時選跌幅較小的。"""
+    ok = {n: x for n, x in old.items() if x["yearly"] >= old[NOW]["yearly"] - .03}; top = max(x["good_year"] for x in ok.values()); best = max((n for n in ok if ok[n]["good_year"] > top - .005), key=lambda n: ok[n]["drawdown"]); r = dict(chosen=best)
+    if new:
+        a, b = new[best], new[NOW]; r["checks"] = {"任何一年賺錢的機會較高": a["good_year"] > b["good_year"], "平均最大跌幅較小": a["drawdown"] > b["drawdown"], "每宗勝率沒有低超過 1 點": a["net_win"] >= b["net_win"] - .01}; r["result"] = "採用" if best != NOW and all(r["checks"].values()) else "保留現有版本"
     return r
 
 
@@ -75,13 +93,15 @@ def merge(new):
         fcntl.flock(f, fcntl.LOCK_EX); f.seek(0); old = f.read(); r = (json.loads(old) if old else {}) | new
         if "ladder_old" in r:
             r["ladder_verdict"] = choose(r["ladder_old"], r.get("ladder_new"))
+        if "calmer_old" in r:
+            r["calmer_verdict"] = steadier(r["calmer_old"], r.get("calmer_new"))
         f.seek(0); f.truncate(); json.dump(r, f, ensure_ascii=False, indent=1); return r
 
 
 if __name__ == "__main__":
-    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["ladder", "three"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--span", choices=["old", "new"], default="old"); a = ap.parse_args(); q = lambda x: f"{100 * x:.1f}%"
-    if a.stage == "ladder":
-        x = rounds(a.data, a.out, a.span); v = merge({f"ladder_{a.span}": x})["ladder_verdict"]
+    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["ladder", "three", "calmer"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--span", choices=["old", "new"], default="old"); a = ap.parse_args(); q = lambda x: f"{100 * x:.1f}%"
+    if a.stage != "three":
+        x = (rounds if a.stage == "ladder" else calmer)(a.data, a.out, a.span); v = merge({f"{a.stage}_{a.span}": x})[f"{a.stage}_verdict"]
         for n, u in x.items():
             print(n, {k: (q(z) if k != "trades" else round(z, 1)) for k, z in u.items()})
         print(v)

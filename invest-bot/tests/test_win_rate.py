@@ -443,6 +443,17 @@ class Steady(unittest.TestCase):
         pn = self.pn; _, log = Y.ladder(pn, self.score, pn.full, self.kind, 100, 30, True); buys = sorted(q[0] for q in log); self.assertEqual(buys[:4], [100, 130, 160, 190]); self.assertTrue(all(q[1] - q[0] == 60 for q in log)); hold = [(a, b, self.kind[i]) for a, b, i, *_ in log]
         self.assertFalse(any(x is not y and x[0] < y[1] and y[0] < x[1] and x[2] == y[2] for x in hold for y in hold)); names = [(a, b, i) for a, b, i, *_ in log]; self.assertFalse(any(x is not y and x[0] <= y[1] and y[0] <= x[1] and x[2] == y[2] for x in names for y in names))
 
+    def test_three_or_four_shares(self):
+        """第九輪：每注相隔 60 ÷ 隻數 日，各自持有 60 日；一齊持有的股票不會重複。"""
+        pn = self.pn
+        for k in (3, 4):
+            v, log = Y.ladder(pn, self.score, pn.full, self.kind, 100, 60 // k, False, k); buys = sorted(q[0] for q in log); self.assertEqual(buys[:k + 1], [100 + n * 60 // k for n in range(k + 1)]); self.assertTrue(all(q[1] - q[0] == 60 for q in log)); hold = [(a, b, i) for a, b, i, *_ in log]; self.assertFalse(any(x is not y and x[0] <= y[1] and y[0] <= x[1] and x[2] == y[2] for x in hold for y in hold))
+        x = Y.look(pn, self.score, pn.full, None, pn.days[100], 20, False, 2, 3); v = [Y.ladder(pn, self.score, pn.full, None, 100 + j, 20, False, 3)[0][39:] for j in range(2)]; self.assertAlmostEqual(x["total"], np.mean([u[-1] / u[0] - 1 for u in v])); self.assertAlmostEqual(x["good_quarter"], np.mean([(u[60:] > u[:-60]).mean() for u in v]))
+
+    def test_steadier(self):
+        x = lambda year, good, down, win=.6: dict(yearly=year, good_year=good, drawdown=down, net_win=win); old = {Y.NOW: x(.18, .89, -.23), "甲": x(.14, .99, -.1), "乙": x(.16, .953, -.21), "丙": x(.155, .95, -.18), "丁": x(.17, .94, -.15)}; self.assertEqual(Y.steadier(old)["chosen"], "丙")         # 甲回報低太多；乙、丙機會相近，選跌幅較小的
+        new = {Y.NOW: x(.18, .78, -.32), "丙": x(.15, .80, -.30)}; self.assertEqual(Y.steadier(old, new)["result"], "採用"); self.assertEqual(Y.steadier(old, new | {"丙": x(.15, .80, -.33)})["result"], "保留現有版本"); self.assertEqual(Y.steadier(old, new | {"丙": x(.15, .80, -.30, .58)})["result"], "保留現有版本"); self.assertEqual(Y.steadier({Y.NOW: old[Y.NOW]}, new)["result"], "保留現有版本")
+
     def test_only_past_scores_are_used(self):
         pn = self.pn; later = self.score.copy(); later[400:] = np.random.default_rng(5).random(later[400:].shape); a, b = (Y.ladder(pn, s, pn.full, self.kind, 100, 30, True)[1] for s in (self.score, later)); early = lambda x: sorted(q[:3] for q in x if q[0] <= 400); self.assertEqual(early(a), early(b)); self.assertNotEqual(sorted(q[:3] for q in a), sorted(q[:3] for q in b))
 
