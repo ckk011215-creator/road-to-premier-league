@@ -138,9 +138,9 @@ def longer(data, out, span, times=60):
     return r
 
 
-def each_day(g, k, cost, spans, h, by_year=False):
-    """每一個交易日都買 g 之中分數最低的 k 隻，持有 h 日，與同一日全部可以選的公司的平均比較（全部已扣費）。"""
-    n = g.can.sum(1); mean = lambda v: np.where(n > 30, np.where(g.can, v, 0).sum(1) / np.maximum(n, 1), np.nan); t, i = g.pick(g.short, g.can, k); each = lambda v: np.where(np.bincount(t, minlength=len(n)) == k, np.bincount(t, v[t, i], len(n)) / k, np.nan)
+def each_day(g, k, cost, spans, h, by_year=False, need=30):
+    """每一個交易日都買 g 之中分數最低的 k 隻，持有 h 日，與同一日全部可以選的公司的平均比較（全部已扣費）。當日可以選的公司要多於 need 間才計。"""
+    n = g.can.sum(1); mean = lambda v: np.where(n > need, np.where(g.can, v, 0).sum(1) / np.maximum(n, 1), np.nan); t, i = g.pick(g.short, g.can, k); each = lambda v: np.where(np.bincount(t, minlength=len(n)) == k, np.bincount(t, v[t, i], len(n)) / k, np.nan)
     a, w, p, q, x = each(g.y) - cost, each((g.y > cost).astype(float)), mean(g.y) - cost, mean(g.y > cost), {}; good = np.isfinite(a) & np.isfinite(p)
     for span, (c, e) in spans.items():
         z = (g.days >= c) & (g.days < e); d, u = (np.where(good, v, np.nan)[z] for v in (a - p, w - q)); z &= good

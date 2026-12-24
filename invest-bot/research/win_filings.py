@@ -276,6 +276,11 @@ def reports(docs, per):
 
 # ---------------------------------------------------------------- 整理成每日資料
 
+def first_close(when, days):
+    """公告的公布時間之後，第一個收市的交易日是第幾日。美國東部時間下午四時或之後公布的，當作下一個交易日才知道。"""
+    t = datetime.fromisoformat(when.replace("Z", "+00:00")).astimezone(NY); d = t.date().toordinal(); k = int(np.searchsorted(days, d)); return k + (k < len(days) and days[k] == d and t.hour >= 16)
+
+
 def announced(ids, out, days):
     """每次業績公布（8-K 第 2.02 項）之後第一個收市的交易日。"""
     r = set()
@@ -283,7 +288,7 @@ def announced(ids, out, days):
         until = ids[n + 1][1] if n + 1 < len(ids) else "9999"
         for form, filed, _, when, items in json.load(gzip.open(f"{out}/lists/{cik}.json.gz"))["rows"]:
             if form == "8-K" and "2.02" in (items or "") and max(since, "2009") <= filed < until:
-                t = datetime.fromisoformat(when.replace("Z", "+00:00")).astimezone(NY); d = t.date().toordinal(); k = int(np.searchsorted(days, d)); r.add(k + (k < len(days) and days[k] == d and t.hour >= 16))
+                r.add(first_close(when, days))
     return sorted(k for k in r if k < len(days))
 
 
