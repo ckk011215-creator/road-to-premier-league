@@ -450,6 +450,17 @@ class Steady(unittest.TestCase):
             v, log = Y.ladder(pn, self.score, pn.full, self.kind, 100, 60 // k, False, k); buys = sorted(q[0] for q in log); self.assertEqual(buys[:k + 1], [100 + n * 60 // k for n in range(k + 1)]); self.assertTrue(all(q[1] - q[0] == 60 for q in log)); hold = [(a, b, i) for a, b, i, *_ in log]; self.assertFalse(any(x is not y and x[0] <= y[1] and y[0] <= x[1] and x[2] == y[2] for x in hold for y in hold))
         x = Y.look(pn, self.score, pn.full, None, pn.days[100], 20, False, 2, 3); v = [Y.ladder(pn, self.score, pn.full, None, 100 + j, 20, False, 3)[0][39:] for j in range(2)]; self.assertAlmostEqual(x["total"], np.mean([u[-1] / u[0] - 1 for u in v])); self.assertAlmostEqual(x["good_quarter"], np.mean([(u[60:] > u[:-60]).mean() for u in v]))
 
+    def test_alarm(self):
+        """第十輪：警號出現時不買新股票；離場版本在警號後的下一個開市賣出，警號消失後的下一個開市才再買。"""
+        pn = self.pn; a = np.zeros(760, bool); a[150:170] = a[300:305] = True; run = lambda **k: Y.ladder(pn, self.score, pn.full, None, 100, 0, False, **k); plain = run()[1]; none = np.zeros(760, bool); self.assertEqual(run(stop=none, leave=none)[1], plain)
+        days = lambda log: sorted({(q[0], q[1]) for q in log}); self.assertEqual(days(run(stop=a)[1])[:4], [(100, 160), (171, 231), (231, 291), (291, 351)]); v, log = run(stop=a, leave=a); self.assertEqual(days(log)[:5], [(100, 151), (171, 231), (231, 291), (291, 301), (306, 366)]); self.assertEqual(len(set(np.round(v[151 - 100:171 - 100], 9))), 1)              # 離場之後是現金，總值不變
+        late = np.zeros(760, bool); late[158] = True; self.assertEqual(days(run(stop=late, leave=late)[1])[0], (100, 159)); late[158], late[159] = False, True; self.assertEqual(days(run(stop=late, leave=late)[1])[:2], [(100, 160), (161, 221)])               # 到期前一日收市才有警號：照原定日子賣出，但不即時再買
+        m = np.cumprod(1 + np.random.default_rng(3).normal(0, .01, 760)); x = Y.alarms(SimpleNamespace(AC=m[:, None], spy=0)); y = Y.alarms(SimpleNamespace(AC=m[:500, None], spy=0)); self.assertTrue(all((x[k][:500] == y[k]).all() for k in x)); self.assertEqual(bool(x["標普 500 低於 200 日線"][400]), bool(m[400] < m[201:401].mean()))
+
+    def test_calmest(self):
+        x = lambda year, down, good: dict(yearly=year, drawdown=down, good_year=good); old = {Y.SAME: x(.18, -.23, .89), "甲": x(.14, -.1, .9), "乙": x(.16, -.2, .9), "丙": x(.17, -.21, .9)}; self.assertEqual(Y.calmest(old)["chosen"], "乙"); new = {Y.SAME: x(.18, -.32, .78), "乙": x(.16, -.28, .78)}
+        self.assertEqual(Y.calmest(old, new)["result"], "採用"); self.assertEqual(Y.calmest(old, new | {"乙": x(.16, -.295, .78)})["result"], "保留現有做法"); self.assertEqual(Y.calmest(old, new | {"乙": x(.14, -.2, .9)})["result"], "保留現有做法"); self.assertEqual(Y.calmest(old, new | {"乙": x(.17, -.2, .77)})["result"], "保留現有做法")
+
     def test_steadier(self):
         x = lambda year, good, down, win=.6: dict(yearly=year, good_year=good, drawdown=down, net_win=win); old = {Y.NOW: x(.18, .89, -.23), "甲": x(.14, .99, -.1), "乙": x(.16, .953, -.21), "丙": x(.155, .95, -.18), "丁": x(.17, .94, -.15)}; self.assertEqual(Y.steadier(old)["chosen"], "丙")         # 甲回報低太多；乙、丙機會相近，選跌幅較小的
         new = {Y.NOW: x(.18, .78, -.32), "丙": x(.15, .80, -.30)}; self.assertEqual(Y.steadier(old, new)["result"], "採用"); self.assertEqual(Y.steadier(old, new | {"丙": x(.15, .80, -.33)})["result"], "保留現有版本"); self.assertEqual(Y.steadier(old, new | {"丙": x(.15, .80, -.30, .58)})["result"], "保留現有版本"); self.assertEqual(Y.steadier({Y.NOW: old[Y.NOW]}, new)["result"], "保留現有版本")
