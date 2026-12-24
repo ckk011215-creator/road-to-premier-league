@@ -55,7 +55,12 @@ class Sift(base.Sample):
         pn, s, can = self.market(); first = pn.days[80]; r = U.every(pn, [(s, True)], can, first, U.BASKET); a = L.account(pn, s, can, first, L.TEN, dict(goal=.03, k=10, hold=60)); j = U.mixes(U.BASKET).index(dict(goal=.03, k=10, hold=60)); x = r[U.BASKET][12 * j:12 * j + 12]; [self.assertAlmostEqual(np.mean([v[k] for v in x]), a[k]) for k in a]
         r = U.every(pn, [(s, True)], can, first, U.TEN); a = L.account(pn, s, can, first, L.PAIR, dict(hold=60, k=10)); j = U.mixes(U.TEN).index(dict(hold=60, k=10)); x = r[U.TEN][12 * j:12 * j + 12]; [self.assertAlmostEqual(np.mean([v[k] for v in x]), a[k]) for k in a]; self.assertEqual(set(r), {U.TEN, *U.PART}); part = r[f"{U.TEN}，只投入 50%"]; self.assertTrue(all(abs(p["drawdown"]) < abs(q["drawdown"]) for p, q in zip(part, r[U.TEN])))
 
+    def test_fresh_scores_replace_the_given_ones(self):
+        """每一個結果用自己的一套隨機評分；給回同一套就與原本完全相同。"""
+        pn, s, can = self.market(); first = pn.days[80]; seen = []; same = U.every(pn, [(s, True)], can, first, U.PAIR); a = U.every(pn, [(None, True)], can, first, U.PAIR, lambda m: seen.append(m) or s); self.assertEqual(a, same); self.assertEqual(seen, list(range(36))); b = U.every(pn, [(None, True)], can, first, U.PAIR, lambda m: np.random.default_rng(m).random(s.shape)); self.assertGreater(len({x["yearly"] for x in b[U.PAIR]}), 30)
+
     def test_measure_by_hand(self):
+        flat = U.measure(np.linspace(1, 2, 300), np.ones(3), np.r_[np.full(50, 9.), np.linspace(1, 1.5, 300)]); self.assertEqual([flat[f"beat_{m}"] for m in ("1", "3", "6", "12")], [1.] * 4); down = U.measure(np.r_[np.ones(100), np.full(100, .5)], np.ones(1), np.ones(200)); self.assertEqual(down["beat_1"], 0); self.assertNotIn("beat_12", down); self.assertNotIn("beat_1", U.measure(np.ones(50), np.ones(1)))
         v = np.array([1., 1.5, .75, 2]); r = U.measure(v, np.array([.1, -.1, 0.])); self.assertAlmostEqual(r["yearly"], 2 ** 63 - 1); self.assertAlmostEqual(r["drawdown"], -.5); self.assertAlmostEqual(r["net_win"], 1 / 3); r = U.measure(np.linspace(1, 2, 300), np.ones(3)); self.assertEqual([r[f"good_{m}"] for m in ("1", "3", "6", "12")], [1.] * 4); q = U.middle([dict(yearly=k / 10, drawdown=-k / 10, net_win=.5) for k in range(11)]); self.assertAlmostEqual(q["yearly"], .5); self.assertAlmostEqual(q["low"], .1); self.assertAlmostEqual(q["high"], .9); self.assertAlmostEqual(q["deep"], -.9)
 
 
