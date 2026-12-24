@@ -2,6 +2,7 @@
 用法：python win_luck.py near   --data 資料夾 --out 資料夾 --way 十隻一籃 --span old 或 new       第八十三輪，三種玩法分開執行
       python win_luck.py night  --data 資料夾 --out 資料夾                                  第八十四輪
       python win_luck.py need   --data 資料夾 --out 資料夾 --ai 資料夾                       第八十五輪；資料夾是第六十七輪的 AI 評分
+      python win_luck.py place  --data 資料夾 --out 資料夾                                  第八十五輪的補充：沽空比例的真實成績
       python win_luck.py second --data 資料夾 --out 資料夾                                  第八十五輪：重新訓練第二層 AI，量度它的準確度
 資料夾由 win_data.py 及 win_short.py 產生。結果寫入 results/win_rate_luck.json，只有統計數字。"""
 import argparse, fcntl, itertools, json, os, warnings
@@ -120,6 +121,15 @@ def need(data, out, ai, seeds=(1, 2, 3)):
     return r | {"真實訊號": {n: {f"持有 {h} 日": close(v, p.y[h], p.can, days, h, spans) for h in HOLDS} for n, v in X.items()}}
 
 
+def place(data, out):
+    """補充（看過第八十五輪結果之後加入，只作描述）：沽空比例的真實成績，用相同的收費及計法，用來放在同一張圖上比較。"""
+    p = N.Pool(data, out, holds=HOLDS, fix=B.whole); days, r = p.b.days, {}
+    for hold in HOLDS:
+        can = p.can & np.isfinite(p.y[hold]); can[len(days) - hold - 2:] = False; y = np.nan_to_num(p.y[hold]); z = N.inside(days, {ALL: (H.FIRST, H.LAST)} | N.TWO)
+        r[f"持有 {hold} 日"] = {("每次 2 隻" if n == 2 else "10 隻一籃"): {k: dict(zip(("win", "net"), buy(-p.short[q], y[q], can[q], n))) for k, q in z.items()} for n in SIZES}
+    return r
+
+
 def second(data, out):
     """第七十二輪的第二層 AI：照原本的方法重新訓練，量度估計的勝算與之後回報的名次相關（只在它有估計的股票之中，即沽空比例最低的兩成）。"""
     import win_model as M, win_second as W
@@ -130,5 +140,5 @@ def second(data, out):
 
 
 if __name__ == "__main__":
-    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["near", "night", "need", "second"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--way", choices=list(SET), default=TEN); ap.add_argument("--span", choices=["old", "new"], default="old"); ap.add_argument("--ai"); a = ap.parse_args()
-    k = f"near_{a.way}_{a.span}" if a.stage == "near" else a.stage; r = near(a.data, a.out, a.way, a.span) if a.stage == "near" else nights(N.Pool(a.data, a.out, fix=B.whole)) if a.stage == "night" else need(a.data, a.out, a.ai) if a.stage == "need" else second(a.data, a.out); merge({k: r}); print(json.dumps({q: v for q, v in r.items() if q != "all"}, ensure_ascii=False, indent=1))
+    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["near", "night", "need", "place", "second"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--way", choices=list(SET), default=TEN); ap.add_argument("--span", choices=["old", "new"], default="old"); ap.add_argument("--ai"); a = ap.parse_args()
+    k = f"near_{a.way}_{a.span}" if a.stage == "near" else a.stage; r = near(a.data, a.out, a.way, a.span) if a.stage == "near" else nights(N.Pool(a.data, a.out, fix=B.whole)) if a.stage == "night" else need(a.data, a.out, a.ai) if a.stage == "need" else place(a.data, a.out) if a.stage == "place" else second(a.data, a.out); merge({k: r}); print(json.dumps({q: v for q, v in r.items() if q != "all"}, ensure_ascii=False, indent=1))
