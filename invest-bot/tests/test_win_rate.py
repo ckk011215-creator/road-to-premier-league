@@ -30,6 +30,7 @@ try:
     import win_rawprice as B
     import forward_short as Z
     import win_blend as N
+    import win_steady as Y
     import win_chance as Q
     import win_short as K
 except ImportError:
@@ -424,6 +425,33 @@ class Blend(unittest.TestCase):
 
     def test_groups_cover_every_item(self):
         names = [n for n in ("預計 2 至 20 日後除淨", "五年成交量趨勢", "三年前至一年前升跌", "一年半前至一年前升跌", "2 至 5 年前同一個月份回報")]; g = [next(k for k, q in N.MORE.items() if any(n.startswith(z) or (k == "季節" and z in n) for z in q)) for n in names]; self.assertEqual(g, ["派息", "成交量", "長期反轉", "長期反轉", "季節"])
+
+
+class Steady(unittest.TestCase):
+    """第五輪：分開日子買入、分散行業的模擬戶口。"""
+    @classmethod
+    def setUpClass(cls):
+        w = world(760, 40, 21); w.trade[:701] = True; cls.w = w; full = w.member.copy(); full[:, -1] = False; cls.pn = SimpleNamespace(AC=w.AC.astype(float), AO=w.AO.astype(float), AH=w.AH.astype(float), AL=w.AL.astype(float), PX=w.PX.astype(float), trade=w.trade, last=w.last, days=w.days, T=760, full=full); cls.score = np.random.default_rng(22).random(full.shape); cls.kind = np.arange(full.shape[1]) % 4
+
+    def test_same_as_the_main_engine(self):
+        """不分開日子、不分行業時，買賣與主要引擎完全相同。"""
+        pn = self.pn; ret, _, log = R.simulate(pn.AC, pn.AO, pn.AH, pn.AL, pn.PX, pn.trade, pn.last, np.ones(760, bool), pn.full, self.score, 60, 2, *R.costs()["ibkr"], 100, 760, 0., 0.); v, mine = Y.ladder(pn, self.score, pn.full, self.kind, 100); key = lambda x: sorted((int(q[0]), int(q[1]), int(q[2]), round(q[3], 9)) for q in x); self.assertEqual(key(mine), key(log)); self.assertGreater(len(mine), 15); self.assertEqual(len(v), 660)
+        first = [q for q in mine if q[0] == 100]; e = next(q for q in log if q[0] == 100 and q[2] == first[0][2]); self.assertAlmostEqual(first[0][4], e[4], delta=2e-4); self.assertAlmostEqual(v[30] / v[0], np.prod(1 + ret[1:31]), delta=5e-4)            # 主要引擎由總現金付第一注的收費，這裏每注各自付，所以有極小分別
+
+    def test_dates_and_industries(self):
+        pn = self.pn; _, log = Y.ladder(pn, self.score, pn.full, self.kind, 100, 30, True); buys = sorted(q[0] for q in log); self.assertEqual(buys[:4], [100, 130, 160, 190]); self.assertTrue(all(q[1] - q[0] == 60 for q in log)); hold = [(a, b, self.kind[i]) for a, b, i, *_ in log]
+        self.assertFalse(any(x is not y and x[0] < y[1] and y[0] < x[1] and x[2] == y[2] for x in hold for y in hold)); names = [(a, b, i) for a, b, i, *_ in log]; self.assertFalse(any(x is not y and x[0] <= y[1] and y[0] <= x[1] and x[2] == y[2] for x in names for y in names))
+
+    def test_only_past_scores_are_used(self):
+        pn = self.pn; later = self.score.copy(); later[400:] = np.random.default_rng(5).random(later[400:].shape); a, b = (Y.ladder(pn, s, pn.full, self.kind, 100, 30, True)[1] for s in (self.score, later)); early = lambda x: sorted(q[:3] for q in x if q[0] <= 400); self.assertEqual(early(a), early(b)); self.assertNotEqual(sorted(q[:3] for q in a), sorted(q[:3] for q in b))
+
+    def test_delisted_and_costs(self):
+        """持有期間除牌：以最後收市價離場，次日再買；收費令扣費後回報較低。"""
+        w = world(760, 40, 21); pn = SimpleNamespace(**vars(self.pn)); pn.last = pn.last.copy(); i = int(np.argmin(np.where(pn.full[99], self.score[99], 9))); pn.last[i] = 120; pn.AC = pn.AC.copy(); pn.AC[121:, i] = pn.AC[120, i]; pn.trade = pn.trade.copy(); pn.trade[121:, i] = False; v, log = Y.ladder(pn, self.score, pn.full, self.kind, 100); q = next(x for x in log if x[2] == i); self.assertEqual(q[:2], (100, 121)); self.assertAlmostEqual(q[3], pn.AC[120, i] / pn.AO[100, i] - 1); self.assertEqual(sorted(x[0] for x in log)[2], 122); self.assertTrue(all(x[4] < x[3] for x in log)); self.assertTrue(np.isfinite(v).all())
+
+    def test_choose(self):
+        x = lambda win, down, year: dict(net_win=win, drawdown=down, yearly=year); old = {"原本": x(.6, -.3, .1), "分開日子": x(.595, -.25, .1), "不同行業": x(.58, -.1, .1), "兩樣都做": x(.6, -.28, .1)}; self.assertEqual(Y.choose(old)["chosen"], "分開日子")
+        self.assertEqual(Y.choose(old, old)["result"], "採用"); new = dict(old, 分開日子=x(.6, -.35, .1)); self.assertEqual(Y.choose(old, new)["result"], "保留原本做法"); self.assertEqual(Y.choose(old, dict(old, 分開日子=x(.6, -.25, .05)))["result"], "保留原本做法")
 
 
 class Chance(unittest.TestCase):

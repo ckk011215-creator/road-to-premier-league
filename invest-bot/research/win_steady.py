@@ -1,0 +1,91 @@
+"""短線勝率研究，第五、六輪改進：分開日子買入、分散行業；三項資料合計。規則見 WIN_RATE.md。
+
+用法：python win_steady.py ladder --data win_data 的輸出 --out win_filings 的輸出 --span old 或 new      第五輪：更穩守的買入方法
+      python win_steady.py three  --data … --out …                                                  第六輪：三項資料合計，持有 60 日
+"""
+import argparse, fcntl, heapq, json, os, warnings
+import numpy as np
+import win_blend as B, win_data as D, win_filings_test as T, win_rate as R, win_short as H
+
+HERE = os.path.dirname(os.path.abspath(__file__)); HOLD, STEP, SHIFTS = 60, 30, 60           # 持有日數；兩注相隔的日數；由幾多個不同日子開始
+WAYS = {"原本": (0, False), "分開日子": (STEP, False), "不同行業": (0, True), "兩樣都做": (STEP, True)}
+
+
+def ladder(pn, score, can, kind, start, step=0, spread=False, k=2, hold=HOLD, capital=R.CAPITAL):
+    """k 注各自獨立：第 n 注在 start + n × step 那日開市買入，持有 hold 日後在開市賣出，同一個開市再買下一隻。score 愈細愈先買，用前一日收市的資料。
+    spread：不可以與其他注正在持有的股票屬於同一行業。傳回每日總值（由 start 起）及交易紀錄（買入日, 賣出日, 公司, 未扣費, 扣費後）。"""
+    pct, usd = R.costs(capital)["ibkr"]; stake = usd / k; cash = [stake] * k; V = np.full((k, pn.T - start), stake); have = [(-1, -1)] * k; until = {}; log = []; todo = [(start + n * step, n) for n in range(k)]
+    while todo:
+        t, n = heapq.heappop(todo)
+        if t >= pn.T:
+            continue
+        s = np.where(can[t - 1], score[t - 1], np.nan); others = [i for m, (i, e) in enumerate(have) if m != n and e > t]
+        s[[i for i, e in until.items() if e >= t]] = np.nan                                              # 昨日收市時仍持有的，今日不會再買
+        if spread and others:
+            s[np.isin(kind, kind[others])] = np.nan
+        i = int(np.nanargmin(s)) if np.isfinite(s).any() else -1
+        if i < 0 or not pn.trade[t, i]:
+            V[n, t - start:] = cash[n]; heapq.heappush(todo, (t + 1, n)); continue
+        p = pn.AC[t, i] if np.isnan(pn.AO[t, i]) else pn.AO[t, i]; v = cash[n]; c = R.fee(v, v / pn.PX[t, i], pct, usd); v = min(v, cash[n] - c); left = cash[n] - v - c; q = v / p; e = t + hold
+        while e < pn.T and e <= pn.last[i] and not pn.trade[e, i]:                                        # 停牌：等下一個真實成交價
+            e += 1
+        gone = pn.last[i] < min(e, pn.T - 1); e = int(pn.last[i]) + 1 if gone else e; V[n, t - start:] = left + q * pn.AC[t:, i][:pn.T - t]; have[n] = (i, e); until[i] = e
+        if e < pn.T:
+            out = pn.AC[e, i] if gone or np.isnan(pn.AO[e, i]) else pn.AO[e, i]; w = q * out; f = 0. if gone else R.fee(w, w / pn.PX[e, i], pct, usd); cash[n] = left + w - f; V[n, e - start:] = cash[n]; log.append((t, e, i, out / p - 1, (w - f) / (v + c) - 1)); heapq.heappush(todo, (e + gone, n))
+    return V.sum(0), log
+
+
+def look(pn, score, can, kind, first, step, spread, shifts=SHIFTS):
+    """由 shifts 個相鄰的日子分別開始。全部由最後一注買入那日起計，所以沒有買齊之前的日子不計。"""
+    i0 = int(np.searchsorted(pn.days, first)); r = []
+    for j in range(shifts):
+        v, log = ladder(pn, score, can, kind, i0 + j, step, spread); v = v[max(step - 1, 0):] / v[max(step - 1, 0)]; w = np.array([x[4] for x in log]); year = v[252:] / v[:-252] - 1; r.append(dict(total=v[-1] - 1, yearly=v[-1] ** (252 / len(v)) - 1, drawdown=(v / np.maximum.accumulate(v) - 1).min(), net_win=(w > 0).mean(), net=w.mean(), trades=len(w), good_year=(year > 0).mean(), bad_year=np.quantile(year, .1)))
+    return {m: float(np.mean([x[m] for x in r])) for m in r[0]} | dict(worst_tenth=float(np.quantile([x["total"] for x in r], .1)), best_tenth=float(np.quantile([x["total"] for x in r], .9)), worst_drawdown=float(min(x["drawdown"] for x in r)))
+
+
+def prepare(data, out, until=None):
+    pn = R.Panel(data, until); s = H.ratio(np.load(f"{out}/short.npy")[:, :pn.T].astype(float)); return pn, s, pn.full & np.isfinite(s) & H.moving(pn.AC) & (pn.grid(np.load(f"{data}/r_vol60.npy").astype(float)) <= .5)
+
+
+def rounds(data, out, span):
+    first, until = H.SPLIT[span]; pn, s, can = prepare(data, out, until); kind = T.industry(T.Panel(data, out)); r = {n: look(pn, s, can, kind, first, *w) for n, w in WAYS.items()}; m = pn.AC[int(np.searchsorted(pn.days, first)) - 1:, pn.spy]; m = m / m[0]; y = m[252:] / m[:-252] - 1
+    return r | {"標普 500 指數（比較）": dict(yearly=float(m[-1] ** (252 / (len(m) - 1)) - 1), drawdown=float((m / np.maximum.accumulate(m) - 1).min()), good_year=float((y > 0).mean()), bad_year=float(np.quantile(y, .1)))}
+
+
+def choose(old, new=None):
+    """第五輪登記的規則：勝率不可以低超過 1 點，選平均最大跌幅最小的；確認時跌幅要較小，勝率及每年回報不可以低超過 1 點。"""
+    ok = {n: old[n] for n in WAYS if old[n]["net_win"] >= old["原本"]["net_win"] - .01}; best = max(ok, key=lambda n: ok[n]["drawdown"]); r = dict(chosen=best)
+    if new:
+        a, b = new[best], new["原本"]; r["checks"] = {"最大跌幅較小": a["drawdown"] > b["drawdown"], "勝率沒有低超過 1 點": a["net_win"] >= b["net_win"] - .01, "每年回報沒有低超過 1 點": a["yearly"] >= b["yearly"] - .01}; r["result"] = "採用" if best != "原本" and all(r["checks"].values()) else "保留原本做法"
+    return r
+
+
+def three(data, out):
+    """第六輪：每一個交易日都當作買入日，比較兩個評分。"""
+    p = T.Panel(data, out); b = D.load(data); low = B.short_items(p)["沽空比例（20 日）"]; both = T.three(p, low); good = p.full & np.isfinite(low) & np.isfinite(both); vol, moves = D.roll(b.R, 60).std().to_numpy(), H.moving(b.AC); can = (B.spread(b, p, np.ones(len(good)), good) == 1) & (H.place(vol, b.full) <= .5) & moves; y = D.forward(b, HOLD).astype(float); spans = {"2011-01 至 2018-07": ("2011-01-01", "2018-08-01"), "2018-08 至 2026": ("2018-08-30", "2027-01-01")}; r = {}
+    for n, v in (("只用沽空比例低", low), ("三項合計", both)):
+        g = H.Group(b.days, can, y, -B.spread(b, p, v, good), vol, moves, HOLD)
+        for way, (k, fee) in list(H.WAYS.items())[::2]:
+            r[f"{way}｜{n}"] = H.each_day(g, k, R.round_trip(k, *R.costs()[fee]), spans, HOLD)
+    a, c = (r[f"2 隻，IBKR 收費｜{n}"] for n in ("三項合計", "只用沽空比例低")); r["result"] = "有改善，值得用新數據驗證" if all(a[k][m] > c[k][m] for k in spans for m in ("net_win", "net")) else "沒有改善"; return r
+
+
+def merge(new):
+    with open(f"{HERE}/results/win_rate_steady.json", "a+", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX); f.seek(0); old = f.read(); r = (json.loads(old) if old else {}) | new
+        if "ladder_old" in r:
+            r["ladder_verdict"] = choose(r["ladder_old"], r.get("ladder_new"))
+        f.seek(0); f.truncate(); json.dump(r, f, ensure_ascii=False, indent=1); return r
+
+
+if __name__ == "__main__":
+    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["ladder", "three"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--span", choices=["old", "new"], default="old"); a = ap.parse_args(); q = lambda x: f"{100 * x:.1f}%"
+    if a.stage == "ladder":
+        x = rounds(a.data, a.out, a.span); v = merge({f"ladder_{a.span}": x})["ladder_verdict"]
+        for n, u in x.items():
+            print(n, {k: (q(z) if k != "trades" else round(z, 1)) for k, z in u.items()})
+        print(v)
+    else:
+        x = three(a.data, a.out); merge({"three": x})
+        for n, u in x.items():
+            print(n, u if n == "result" else "；".join(f"{k} 勝率 {q(z['net_win'])}（平均 {q(z['pool_win'])}，t {z['win_t']:.2f}）每宗 {100 * z['net']:+.2f}%（{100 * z['pool_net']:+.2f}%，t {z['net_t']:.2f}）" for k, z in u.items()))
