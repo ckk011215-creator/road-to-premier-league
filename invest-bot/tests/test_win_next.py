@@ -1,4 +1,4 @@
-"""第十二至四十三輪改進的測試：不偷看未來、買賣日子及公布時間正確、判斷規則與登記相同。需要 research/requirements.txt 的套件；沒有安裝就略過。"""
+"""第十二至四十八輪改進的測試：不偷看未來、買賣日子及公布時間正確、判斷規則與登記相同。需要 research/requirements.txt 的套件；沒有安裝就略過。"""
 import gzip, json, os, sys, tempfile, unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -16,6 +16,7 @@ if D is not None:
     import win_next as X
     import win_quick as Q
     import win_rate as R
+    import win_safe as S
     import win_short as K
     import win_steady as Y
     import win_timing as W
@@ -438,6 +439,56 @@ class Guard(Sample):
                 p = self.pool(); r = G.pounds(p, f); (t, i), _ = E.picks(p, 60); z = (days[t] >= X.TWO[X.NEW][0]) & (days[t] < X.TWO[X.NEW][1]) & (t + 61 < 700)
         self.assertTrue(np.isnan(g[0])); self.assertTrue(np.allclose(g[1:400], 1.5)); self.assertTrue(np.allclose(g[401:700], 1.875)); self.assertTrue(np.isnan(g[700:]).all()); v = r[Q.FULL]; Dv = G.dividends(b); x = np.array([float(E.price(b, a + 61, j) / E.price(b, a + 1, j)) - X.COST - .15 * (Dv[a + 61, j] - Dv[a + 1, j]) for a, j in zip(t[z], i[z])]) * g[t[z] + 1] / g[t[z] + 61] - 1
         self.assertAlmostEqual(v[G.POUNDS][X.NEW]["net"], x.mean(), places=5); self.assertEqual(v[G.POUNDS][X.NEW]["trades"], int(z.sum())); c = SimpleNamespace(AC=np.array([[10.], [10.2], [10.2], [10.302]]), PX=np.array([[10.], [10.], [10.], [10.]])); np.testing.assert_allclose(G.dividends(c)[:, 0], [0, .02, .02, .03])
+
+
+
+@unittest.skipIf(D is None, "未安裝研究用套件")
+class Safe(Sample):
+    """第四十四至四十八輪。"""
+    panel = Guard.panel if D is not None else None
+
+    def test_waiting_for_the_planned_day(self):
+        """賣出之後留作現金，下一次買入的日子與持有滿日數的戶口一樣；第一批買賣的結果不變；持有時間的比例計算正確。"""
+        pn, p = self.panel(), self.pool(); go = lambda **k: Y.ladder(pn, p.short, p.can, None, 300, 10, False, 2, 20, **k); full, soon, late = go(), go(take=.02), go(take=.02, wait=True); day = lambda x: sorted(int(t) for t, *_ in x[1] if t + 20 < pn.T)                 # 最後未滿日數的不比較
+        self.assertEqual(day(late), day(full)); self.assertGreater(len(soon[1]), len(late[1]) * 1.3); self.assertEqual(late[1][0], soon[1][0]); self.assertTrue(any(x[1] - x[0] < 20 for x in late[1])); self.assertEqual(set(np.diff(day(late))), {10})
+        a = go(ways=lambda *a: G.sales(*a, .02, .01), wait=True); self.assertEqual(day(a), day(full)); v, log = late; quiet = [d for d in range(330, 700) if not any(x[0] <= d < x[1] for x in log) and not any(x[1] == d for x in log)]; self.assertTrue(quiet); np.testing.assert_allclose([v[d - 300] for d in quiet], [v[d - 301] for d in quiet])
+        r = Y.look(pn, p.short, p.can, None, str(self.b.days[300]), 10, False, 1, busy=True, hold=20, take=.02, wait=True); self.assertAlmostEqual(r["busy"], sum(x[1] - x[0] for x in log) / (2 * len(v))); self.assertNotIn("busy", Y.look(pn, p.short, p.can, None, str(self.b.days[300]), 10, False, 1, hold=20))
+
+    def test_daily_results_match_the_forward_test(self):
+        """最低 2 隻、同一範圍平均、最低五分之一，與虛擬交易的計法相同；調換公司等於調換紀錄。"""
+        with mock.patch.object(K, "FIRST", str(self.b.days[280])):
+            p = self.pool(); x = S.Daily(p); good, (w, v, f, qw, qv) = x.run(); t = int(np.flatnonzero(good)[37]); can = p.can[t] & np.isfinite(p.y[60][t]); i = np.flatnonzero(can)[np.argsort(p.short[t][can])[:2]]; y = p.y[60][t, i] - X.COST; self.assertAlmostEqual(v[t], y.mean()); self.assertAlmostEqual(w[t], (y > 0).mean())
+            z, _ = E.touch(self.b, np.array([t, t]), i, .04, 20); self.assertAlmostEqual(qv[t], z.mean() - Q.FREE, places=6); self.assertAlmostEqual(x.pool[1][t], p.y[60][t][can].mean() - X.COST); self.assertAlmostEqual(x.pool[0][t], (p.y[60][t][can] > X.COST).mean())
+            every = self.b.full[t] & np.isfinite(p.short[t]) & np.isfinite(p.y[60][t]); low = K.place(-p.short[t:t + 1], every[None])[0] > .8; self.assertAlmostEqual(f[t], p.y[60][t][every & low].mean() - p.y[60][t][every].mean()); firms = np.r_[np.random.default_rng(1).permutation(240), 240]; other = SimpleNamespace(**p.__dict__); other.short = p.short[:, firms]; q = x.run(firms); np.testing.assert_allclose(q[1][2][good][:50], S.Daily(other).run()[1][2][good][:50])
+            m = self.b.AC[:, self.b.spy].astype(float); np.testing.assert_array_equal(x.up[199:], m[199:] > pd.Series(m).rolling(200).mean().to_numpy()[199:])
+
+    def test_one_year_of_forward_testing(self):
+        """滿一年只計已經滿 60 日的 192 批；符合幾多項與逐日手算相同；完全冇分別的模型，真假機會各半。"""
+        with mock.patch.object(K, "FIRST", str(self.b.days[280])), self.spans():
+            p = self.pool(); x = S.Daily(p); res = x.run(); t, k, n = x.judge(res, "任何時候都買，持有 60 日", 1); good, (w, v, f, *_) = res; a = int(t[25]); z = np.arange(a, a + 192); z = z[good[z]]; self.assertEqual(n, 3); self.assertEqual(k[25], int(w[z].mean() > x.pool[0][z].mean()) + int(v[z].mean() > x.pool[1][z].mean()) + int(f[z].mean() > 0)); self.assertEqual(t[0], x.first); self.assertLess(t[-1] + 252, len(x.days))
+            t, k, n = x.judge(res, "短炒參考版本", 1); z = np.arange(t[9], t[9] + 232); z = z[good[z]]; qw, qv = res[1][3:]; self.assertEqual((n, k[9]), (4, int(qw[z].mean() >= .6) + int(qv[z].mean() > 0) + int(qw[z].mean() > x.pool[2][z].mean()) + int(qv[z].mean() > x.pool[3][z].mean())))
+            r = S.power(p, 3)["任何時候都買，持有 60 日"]["滿 1 年"]; self.assertEqual(r["開始日數目"], len(x.judge(res, "任何時候都買，持有 60 日", 1)[0])); self.assertTrue(0 <= r[S.FAKE] <= 1); self.assertAlmostEqual(r["全部符合之後，是真的機會"], r[S.TRUE] / (r[S.TRUE] + r[S.FAKE]))
+
+    def test_crash_and_lots(self):
+        """大跌市：隨機買入，大市低於 200 日線就不買新的。整批：每批平均後才判斷賺蝕。"""
+        b, pn = self.b, self.panel(); pn.full, pn.grid = b.full, lambda v: K.place(D.roll(b.R, 60).std().to_numpy(), b.full); first = str(b.days[300])
+        with tempfile.TemporaryDirectory() as path, mock.patch.object(R, "Panel", lambda *_: pn), mock.patch.dict(S.CRASH, {"2008": (first, "2100-01-01")}):
+            np.save(f"{path}/r_vol60.npy", np.zeros(1)); r = S.crash(path, "2008", 6)
+        can = b.full & K.moving(b.AC) & (pn.grid(0) <= .5); d = []
+        for s in range(6):
+            v, _ = Y.ladder(pn, np.random.default_rng(s).random(can.shape), can, None, 300, 30); v = v[29:] / v[29]; d.append((v / np.maximum.accumulate(v) - 1).min())
+        self.assertAlmostEqual(r["任何時候都買"]["drawdown"], np.mean(d)); self.assertAlmostEqual(r["任何時候都買"]["worst_tenth"], np.quantile(d, .1)); self.assertGreater(r["只投入一半資金"]["drawdown"], r["任何時候都買"]["drawdown"]); low = S.under(pn); _, log = Y.ladder(pn, self.S[0], can, None, 300, 30, stop=low); self.assertFalse(low[[x[0] - 1 for x in log]].any())
+        with mock.patch.object(K, "FIRST", str(b.days[280])), mock.patch.object(E, "LATE", {}), self.spans():
+            p = self.pool(); g = p.group(60); r = S.batch(p, 4); v = S.lots(g, g.short, 5, .01, b.days >= K.FIRST); t = int(np.flatnonzero(np.isfinite(v))[11]); i = np.flatnonzero(g.can[t])[np.argsort(g.short[t][g.can[t]])[:5]]; self.assertAlmostEqual(v[t], g.y[t, i].mean() - .01)
+            x = r[f"持有 60 日｜{S.BATCH}"][X.NEW]; z = (b.days >= X.TWO[X.NEW][0]) & (b.days < X.TWO[X.NEW][1]); q = S.lots(g, g.short, 2, X.COST, b.days >= b.days[280])[z]; q = q[np.isfinite(q)]; self.assertAlmostEqual(x["net_win"], (q > 0).mean()); self.assertAlmostEqual(x["net"], q.mean()); self.assertEqual(x["days"], len(q)); self.assertEqual(len(r), 11)
+
+    def test_rules_match_the_registration(self):
+        """三個合格規則與登記相同。"""
+        no, yes = "保留現有做法", "有改善，值得用新數據驗證"; g = lambda y, d, w=.7, q=.8, bad=0.: dict(yearly=y, drawdown=d, net_win=w, good_year=q, bad_year=bad); names = list(S.WAIT); base = {X.NOW: g(.18, -.32, .63, .78)}
+        old = base | {n: g(.05, -.3, .69) for n in names} | {names[1]: g(.09, -.2, .69), names[2]: g(.2, -.2, .67)}; ok = g(.1, -.27, .68, .78) | {S.SAME: g(.09, -.27)}; new = lambda x: base | {n: x for n in names}; r = S.patient(old, new(ok)); self.assertEqual((r["chosen"], r["result"]), (names[1], yes))
+        self.assertEqual([S.patient(old, new(x))["result"] for x in (ok | dict(drawdown=-.271), ok | dict(net_win=.679), ok | {S.SAME: g(.11, -.27)}, ok | dict(good_year=.77))], [no] * 4); self.assertIsNone(S.patient(base | {n: g(.3, -.33) for n in names}, new(ok))["chosen"])
+        f = lambda a, b: {X.OLD: dict(net_win=a), X.NEW: b}; v = lambda w, n, p: dict(net_win=w, net=n, pool_win=p); now = {f"持有 60 日｜{S.BATCH}": f(.7, v(.62, .04, .6))}; many = {f"持有 60 日｜{k} 隻，免佣券商": f(.7 + k / 100, v(0, 0, 1)) for k in S.SIZES}; best = "持有 60 日｜20 隻，免佣券商"; go = lambda x: S.bundle(now | many | {best: f(.95, x)}); self.assertEqual((go(v(.65, .03, .64))["chosen"], go(v(.65, .03, .64))["result"]), (best, yes)); self.assertEqual([go(x)["result"] for x in (v(.649, .03, .6), v(.7, .0299, .6), v(.7, .04, .7))], [no] * 3)
+        a, b, c, d = S.MIX; old = base | {a: g(.17, -.2, q=.93), b: g(.13, -.17, q=.927), c: g(.125, -.15, q=.92), d: g(.11, -.1, q=.99)}; ok = g(.1, -.2699, q=.8301, bad=-.0599); base[X.NOW] |= dict(bad_year=-.11); r = S.steady(old, base | {n: ok for n in S.MIX}); self.assertEqual((r["chosen"], r["result"]), (b, yes)); self.assertEqual([S.steady(old, base | {n: x for n in S.MIX})["result"] for x in (ok | dict(drawdown=-.271), ok | dict(good_year=.829), ok | dict(bad_year=-.061))], [no] * 3)
 
 
 if __name__ == "__main__":
