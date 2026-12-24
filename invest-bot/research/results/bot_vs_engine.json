@@ -27,6 +27,7 @@
  "daily_correlation": 0.9996141642011437,
  "checks": 1000,
  "fills": 1858,
- "errors": 252,
+ "days_skipped_before_252_days_of_data": 252,
+ "errors_after_start": 0,
  "halted": false
 }
