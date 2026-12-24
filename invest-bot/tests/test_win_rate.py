@@ -15,7 +15,9 @@ try:
     import stock_swing
     import win_data as D
     import win_exam as X
+    import win_lessons as L
     import win_model as M
+    import win_month as H
     import win_news as W
     import win_rate as R
 except ImportError:
@@ -94,6 +96,17 @@ class Engine(unittest.TestCase):
         flat = lambda v: np.array(v, float)[:, None]; one = np.ones((5, 1), bool); go = lambda O, H, L, tp, sl: R.simulate(flat([10, 10, 10, 10, 10]), flat(O), flat(H), flat(L), flat([10] * 5), one, np.array([4]), np.array([True, False, False, False, False]), one, np.zeros((5, 1)), 9, 1, 0., 0., 1, 5, tp, sl)[2]
         self.assertAlmostEqual(go([10, 10, 10, 10, 10], [10, 10, 10.6, 10, 10], [10, 10, 10, 10, 10], .05, 0.)[0][3], .05); self.assertAlmostEqual(go([10, 10, 11, 10, 10], [10, 10, 11, 10, 10], [10, 10, 10, 10, 10], .05, 0.)[0][3], .10)
         a = go([10, 10, 10, 10, 10], [10, 10, 11, 10, 10], [10, 10, 9, 10, 10], .05, .05)[0]; self.assertAlmostEqual(a[3], -.05); self.assertEqual(a[5], 2); self.assertAlmostEqual(go([10, 10, 9, 10, 10], [10, 10, 9, 10, 10], [10, 10, 9, 10, 10], 0., .05)[0][3], -.10)
+
+
+@unittest.skipIf(D is None, "未安裝研究用套件")
+class Lessons(unittest.TestCase):
+    def test_leaving_early(self):
+        """止賺止蝕的成交價：跳空就用開市價，同一日兩邊都到當作先止蝕，沒有碰到就揸滿日數。"""
+        flat = lambda v: np.array(v, float)[:, None]; one = np.ones((5, 1), bool); go = lambda O, H, L_, tp, sl: [x[0] for x in L.leave(np.array([0]), np.array([0]), flat(O), flat(H), flat(L_), flat([10] * 5), one, 3, tp, sl)]
+        self.assertEqual(go([10, 10, 11, 10, 12], [10, 10, 11, 10, 12], [10] * 5, .05, 0.)[1], 2); self.assertAlmostEqual(go([10, 10, 11, 10, 12], [10, 10, 11, 10, 12], [10] * 5, .05, 0.)[0], .10); self.assertAlmostEqual(go([10] * 5, [10, 10, 11, 10, 10], [10, 10, 9, 10, 10], .05, .05)[0], -.05); self.assertAlmostEqual(go([10, 10, 10, 10, 12], [10, 10, 10, 10, 12], [10] * 5, .05, 0.)[0], .20); self.assertAlmostEqual(go([10, 10, 9, 10, 10], [10, 10, 9, 10, 10], [10, 10, 9, 10, 10], 0., .05)[0], -.10)
+
+    def test_month_countdown(self):
+        days = pd.bdate_range("2020-01-01", "2020-04-10").strftime("%Y-%m-%d").to_numpy(str); n = H.countdown(days); at = dict(zip(days, n)); self.assertEqual(at["2020-01-31"], 1); self.assertEqual(at["2020-01-28"], 4); self.assertEqual(at["2020-02-28"], 1); self.assertEqual(at["2020-04-07"], 99)
 
 
 @unittest.skipIf(D is None, "未安裝研究用套件")

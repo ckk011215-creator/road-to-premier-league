@@ -1,9 +1,37 @@
 {
  "main": "AI 穩守版",
  "versions": {
-  "AI 穩守版": {"members": "名次目標（9 個模型）", "pool": "較平穩的一半", "k": 2, "hold": 20, "cost": "ibkr"},
-  "AI 不限平穩版": {"members": "名次目標（9 個模型）", "pool": "全部成分股", "k": 2, "hold": 20, "cost": "ibkr"},
-  "AI 穩守版，免佣 5 注": {"members": "名次目標（9 個模型）", "pool": "較平穩的一半", "k": 5, "hold": 20, "cost": "free"},
-  "規則版：上次大事跳空最差": {"pool": "全部成分股", "k": 2, "hold": 20, "cost": "ibkr"}
+  "AI 穩守版": {
+   "members": "名次目標（9 個模型）",
+   "pool": "較平穩的一半",
+   "k": 2,
+   "hold": 20,
+   "cost": "ibkr"
+  },
+  "AI 不限平穩版": {
+   "members": "名次目標（9 個模型）",
+   "pool": "全部成分股",
+   "k": 2,
+   "hold": 20,
+   "cost": "ibkr"
+  },
+  "AI 穩守版，免佣 5 注": {
+   "members": "名次目標（9 個模型）",
+   "pool": "較平穩的一半",
+   "k": 5,
+   "hold": 20,
+   "cost": "free"
+  },
+  "規則版：上次大事跳空最差": {
+   "pool": "全部成分股",
+   "k": 2,
+   "hold": 20,
+   "cost": "ibkr"
+  }
+ },
+ "forward": {
+  "start": "2026-12-24",
+  "capital": 160,
+  "models": "cb43fbf1f45361258515f5f1df7ec4dd83b35847a71cb2245cc44feaf8906759"
  }
 }
