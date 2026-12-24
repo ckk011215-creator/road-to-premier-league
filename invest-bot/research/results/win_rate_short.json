@@ -1,4 +1,16 @@
 {
+ "forward": {
+  "version": "低沽空版",
+  "start": "2026-12-24",
+  "capital": 160,
+  "cost": "ibkr",
+  "pool": "較平穩的一半",
+  "k": 2,
+  "hold": 20,
+  "days": 20,
+  "need": 15,
+  "still": 0.004
+ },
  "check": {
   "whole": {
    "2009-09 至 2018-07": {

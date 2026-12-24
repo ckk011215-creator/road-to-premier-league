@@ -1,5 +1,5 @@
 """短線勝率研究的測試：不偷看未來、成交價及收費正確、與已凍結的引擎一致。需要 research/requirements.txt 的套件；沒有安裝就略過。"""
-import email.message
+import email.message, json
 import gzip
 import io
 import os
@@ -28,6 +28,9 @@ try:
     import win_public_ai as P
     import win_rate as R
     import win_rawprice as B
+    import forward_short as Z
+    import win_blend as N
+    import win_chance as Q
     import win_short as K
 except ImportError:
     D = None
@@ -152,6 +155,43 @@ class Whole(unittest.TestCase):
         """之後的數據不可以改變之前揀出來的股票。"""
         score = lambda tb, k: np.random.default_rng(5).random(len(tb.t))[k]; rule = dict(pool="較平穩的一半", k=2, hold=20); a = F.record(self.b, self.tb, rule, "2013-03-01", 160., score=score)[0]; T = 880; part = D.prepare(cut(SimpleNamespace(**{k: getattr(self.b, k) for k in RAW}), T)); keep = self.tb.t < T; tb = SimpleNamespace(t=self.tb.t[keep], i=self.tb.i[keep], full=self.tb.full[keep], path=self.path, start=self.tb.start, rows=self.tb.rows)
         c = F.record(part, tb, rule, "2013-03-01", 160., score=lambda _, k: np.random.default_rng(5).random(len(self.tb.t))[k])[0]; self.assertEqual([(x["bought"], x["ticker"]) for x in c], [(x["bought"], x["ticker"]) for x in a][:len(c)]); self.assertGreater(len(c), 80)
+
+    def test_low_short_paper_trades(self):
+        """低沽空版的虛擬交易：只買較平穩、會郁動、沽空比例最低的兩隻，次日開市價買入，而且不受之後的數據影響。"""
+        b, start = self.b, "2013-03-01"; rng = np.random.default_rng(6); S = np.stack([rng.uniform(1, 5, b.full.shape), np.full(b.full.shape, 10.)]); rule = json.load(open(f"{Z.HERE}/results/win_rate_short.json"))["forward"]; rows, days, nxt = Z.record(b, S, rule, start, 160.); T = len(b.days); at = {d: n for n, d in enumerate(b.days)}; name = {n: j for j, n in enumerate(b.names)}
+        self.assertEqual((rule["k"], rule["hold"], rule["days"], rule["need"], rule["still"]), (2, K.HOLD, 20, 15, K.STILL)); self.assertEqual(rows[0]["bought"], start); self.assertEqual(len(days), T - at[start]); self.assertEqual(nxt["after"], b.days[-1]); self.assertEqual(sum(d["done"] for d in days), T - 20 - at[start]); ratio = K.ratio(S); vol = D.roll(b.R, 60).std().to_numpy(); moves = K.moving(b.AC)
+        for x in rows:
+            t, i = at[x["bought"]], name[x["ticker"]]; q = pd.Series(np.where(b.full[t - 1], vol[t - 1], np.nan)).rank(pct=True).to_numpy(); ok = b.full[t - 1] & (q <= .5) & moves[t - 1]; self.assertTrue(ok[i]); self.assertLessEqual(ratio[t - 1, i], np.sort(ratio[t - 1][ok])[1]); self.assertTrue(b.trade[t, i]); self.assertLess(x["net"], x["gross"])
+            if x["done"] and np.isfinite(b.AO[[t, t + 20], i]).all():
+                self.assertAlmostEqual(x["gross"], float(b.AO[t + 20, i]) / float(b.AO[t, i]) - 1, places=9)
+        s = Z.summary(rows, days); self.assertEqual(s["finished"] + s["open"], len(rows)); self.assertLess(abs(s["signal"]), .02)                    # 隨機數據不應該有訊號
+        T = 880; part = D.prepare(cut(SimpleNamespace(**{k: getattr(b, k) for k in RAW}), T)); c = Z.record(part, S[:, :T], rule, start, 160.)[0]; self.assertEqual([(x["bought"], x["ticker"]) for x in c], [(x["bought"], x["ticker"]) for x in rows][:len(c)]); self.assertGreater(len(c), 80)
+
+    def test_longer_holding(self):
+        """第三輪：持有愈久，收費攤得愈薄；沽空數據是隨機的，所以不應該明顯勝過隨便抽。"""
+        rng = np.random.default_rng(8); old = K.SPLIT["old"]
+        with tempfile.TemporaryDirectory() as path:
+            np.save(f"{path}/short.npy", np.stack([rng.uniform(1, 5, self.b.full.shape), np.full(self.b.full.shape, 10.)]).astype(np.float32))
+            try:
+                K.SPLIT["old"] = ("2011-06-01", "2013-05-31"); r = K.longer(self.path, path, "old", 6)
+            finally:
+                K.SPLIT["old"] = old
+        self.assertEqual(len(r), 16); a, b = (r[f"2 隻，IBKR 收費｜{h} 日｜任何時候"]["luck"] for h in (10, 60)); self.assertGreater(a["trades"], 4 * b["trades"]); self.assertAlmostEqual(a["gross"] - a["net"], b["gross"] - b["net"], delta=.004); self.assertLess(r["2 隻，IBKR 收費｜20 日｜大市在 200 日線之上"]["version"]["invested"], r["2 隻，IBKR 收費｜20 日｜任何時候"]["version"]["invested"])
+        q = K.better(r); self.assertEqual(len(q), 7); self.assertNotIn("2 隻，IBKR 收費｜20 日｜任何時候", q); self.assertTrue(all(len(x) == 4 for x in q.values()))
+
+    def test_short_files_must_be_complete(self):
+        """沽空檔案未公布或者不齊全就停止，不可以用缺少一日的數據計分；已下載的不會再下載。"""
+        old = S.get
+        with tempfile.TemporaryDirectory() as path:
+            try:
+                asked = []; S.get = lambda url, agent: asked.append(url) or b"x" * 200_000; Z.fetch(["2026-12-01", "2026-12-02"], path, "test"); Z.fetch(["2026-12-01", "2026-12-02"], path, "test"); self.assertEqual(len(asked), 2); self.assertIn("20261201", asked[0])
+                for bad in (None, b"", b"x" * 500):
+                    S.get = lambda url, agent: bad
+                    with self.assertRaises(SystemExit):
+                        Z.fetch(["2026-12-03"], path, "test")
+                self.assertFalse(os.path.exists(f"{path}/2026-12-03.txt.gz"))
+            finally:
+                S.get = old
 
     def test_changed_model_changes_the_fingerprint(self):
         with tempfile.TemporaryDirectory() as path:
@@ -319,6 +359,48 @@ class LowShort(unittest.TestCase):
         """成分股、太便宜、成交太少、代號對錯的公司都不可以入選。"""
         T, N = 40, 7; one = np.ones((T, N)); member = np.zeros((T, N), bool); member[:20, 1] = True; PX, DV = 50 * one, 5e7 * one; PX[:, 2] = 3; DV[:, 3] = 1e6; S = np.stack([1e5 * one, 3e5 * one]); S[1, :, 4] = 1e3; S[1, :, 3] = 6e3
         b = SimpleNamespace(member=member, trade=np.ones((T, N), bool), old=np.ones((T, N), bool), AO=PX, AH=PX, PX=PX, DV=DV, spy=6); r = K.outsiders(b, S, np.full((T, N), np.nan)); self.assertEqual(np.flatnonzero(r[10]).tolist(), [0, 5]); self.assertEqual(np.flatnonzero(r[30]).tolist(), [0, 1, 5])
+
+
+class Blend(unittest.TestCase):
+    """第二輪改進：每年揀選資料時不可以偷看之後的數據；合成名次時方向、組別及缺少資料要處理正確。"""
+    def days(self):
+        return pd.bdate_range("2003-01-01", "2016-12-30").strftime("%Y-%m-%d").to_numpy().astype(str)
+
+    def test_choose_uses_only_known_results(self):
+        d = self.days(); rng = np.random.default_rng(5); good = rng.normal(.0035, .01, len(d)); late = np.where(d >= "2013-01-01", .02, 0) + rng.normal(0, .01, len(d)); edge = np.where((d >= "2012-12-01") & (d < "2013-01-01"), 5., 0) + rng.normal(0, .01, len(d))
+        g = {("有用", 1): good, ("之後才有用", 1): late, ("年底未知結果", 1): edge, ("太短", 1): np.where(d > "2012-06-01", .01 + good, np.nan)}; c = N.choose(g, d, 2013); self.assertEqual(list(c), [("有用", 1)])
+        self.assertIn(("之後才有用", 1), N.choose(g, d, 2016)); end = int(np.searchsorted(d, "2013-01-01")) - N.H.HOLD - 2; changed = {k: np.where(np.arange(len(d)) >= end, 99., v) for k, v in g.items()}; self.assertEqual(N.choose(changed, d, 2013), c)          # 改動年初未知道結果的日子，揀選不變
+
+    def test_average(self):
+        r = {"甲": np.array([.9, .1, np.nan]), "乙": np.array([.7, .3, np.nan]), "丙": np.array([.2, .8, .5]), "丁": np.array([np.nan, .4, np.nan])}; g = {"甲": "一", "乙": "一", "丙": "二", "丁": "三"}
+        np.testing.assert_allclose(N.average(r, g, [("甲", 1), ("乙", 1), ("丙", -1)]), [.8, .2, .5]); v = N.average(r, g, [("甲", 1), ("丙", -1), ("丁", 1)]); np.testing.assert_allclose(v[:2], [.85, (.1 + .2 + .4) / 3]); self.assertTrue(np.isnan(v[2]))      # 三組只有一組有資料，不計分
+
+    def test_verdict(self):
+        way = "較平穩的一半，2 隻，IBKR 收費"; old, new = N.SPANS
+        def x(t, extra, win, net): return dict(top={old: dict(t=t), new: dict(extra=extra)}, small={way: {"評分最高": {new: dict(net_win=win, net=net)}, "隨便抽": {new: dict(net_win=.5, net=.001)}}})
+        r = {N.A: x(2, .002, .52, .002), N.B: x(3, .004, .55, .004), N.C: x(1, .009, .9, .09)}; v = N.verdict(r); self.assertEqual(v["chosen"], N.B); self.assertIn("有改善", v["result"]); r[N.B] = x(3, .004, .49, .004); self.assertEqual(N.verdict(r)["result"], "保留版本甲"); r[N.A] = x(4, .002, .52, .002); self.assertEqual(N.verdict(r)["result"], "保留版本甲")
+
+    def test_groups_cover_every_item(self):
+        names = [n for n in ("預計 2 至 20 日後除淨", "五年成交量趨勢", "三年前至一年前升跌", "一年半前至一年前升跌", "2 至 5 年前同一個月份回報")]; g = [next(k for k, q in N.MORE.items() if any(n.startswith(z) or (k == "季節" and z in n) for z in q)) for n in names]; self.assertEqual(g, ["派息", "成交量", "長期反轉", "長期反轉", "季節"])
+
+
+class Chance(unittest.TestCase):
+    """第四輪：AI 直接預測勝率。"""
+    def test_levels(self):
+        rng = np.random.default_rng(9); c = rng.uniform(.3, .7, 40000); w = (rng.random(40000) < c).astype(float); year = np.where(np.arange(40000) % 2, 2015, 2022); w[:50] = np.nan; r = Q.levels(c, w, year)
+        for x in r.values():
+            self.assertEqual(len(x), 10); self.assertTrue(all(abs(u["predicted"] - u["actual"]) < .05 for u in x)); self.assertTrue(all(np.diff([u["predicted"] for u in x]) > 0))
+
+    def test_verdict(self):
+        old, new = N.SPANS; base = "較平穩的一半，2 隻，IBKR 收費"
+        def x(a, b): return {w: {"評分最高": {old: dict(net_win=a[0], net=a[1]), new: dict(net_win=b[0], net=b[1])}, "隨便抽": {old: dict(net_win=.52, net=.002), new: dict(net_win=.5, net=.001)}} for w in (Q.WAY, base)}
+        r = {Q.ONE: x((.55, .003), (.54, .005)), Q.TWO: x((.60, .001), (.6, .01)), Q.THREE: x((.53, .004), (.6, .01)), Q.LOW: x((.55, .004), (.53, .004))}; v = Q.verdict(r); self.assertEqual(v["chosen"], Q.ONE); self.assertIn("有改善", v["result"])       # 丁二每宗平均低於隨便抽，不可以入選
+        r[Q.LOW] = x((.55, .004), (.55, .004)); self.assertEqual(Q.verdict(r)["result"], "保留原本版本"); self.assertIsNone(Q.verdict({k: x((.5, 0), (.6, .01)) for k in r})["chosen"])
+
+    def test_learns_and_never_sees_the_answers(self):
+        """訓練日子的答案全部早於預測那年的第一日；有規律時學得到。"""
+        days = pd.bdate_range("2004-01-01", "2013-12-31"); year = days.year.to_numpy(); T, n = len(days), 20; rng = np.random.default_rng(10); t = np.repeat(np.arange(T), n); x = rng.random((T * n, 3)).astype(np.float32); y = (.04 * (x[:, 0] - .5) + rng.normal(0, .02, T * n) + Q.COST).astype(np.float32); first = int(np.searchsorted(year, 2013)); y[t >= first - 21] = np.nan
+        tb = SimpleNamespace(year=year, t=t, full=np.ones(T * n, bool), y={20: y}, rows=lambda d: np.flatnonzero(np.isin(t, d)), matrix=lambda k: x[k]); k = np.flatnonzero(t >= first); c = Q.fit(tb, 2013, 1).predict(x[k]); self.assertGreater(np.corrcoef(c, x[k, 0])[0, 1], .9); self.assertTrue(np.isfinite(y[np.isin(t, M.training_days(tb, 2013, 20, 1))]).all())
 
 
 if __name__ == "__main__":
