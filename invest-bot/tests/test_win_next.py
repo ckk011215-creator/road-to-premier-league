@@ -1,4 +1,4 @@
-"""第十二至五十三輪改進的測試：不偷看未來、買賣日子及公布時間正確、判斷規則與登記相同。需要 research/requirements.txt 的套件；沒有安裝就略過。"""
+"""第十二至五十七輪改進的測試：不偷看未來、買賣日子及公布時間正確、判斷規則與登記相同。需要 research/requirements.txt 的套件；沒有安裝就略過。"""
 import gzip, json, os, sys, tempfile, unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -9,6 +9,7 @@ if D is not None:
     import numpy as np
     import pandas as pd
     import win_basket as B
+    import win_goal as J
     import win_entry as E
     import win_filings as F
     import win_fresh as V
@@ -550,6 +551,67 @@ class Basket(Sample):
         c = lambda a, b: ({day: g(.9, -.3), B.CAP: a}, {day: g(.8, -.35), B.CAP: b}); self.assertEqual(B.capped(*c(g(.9, -.2799), g(.8, -.3299)))["result"], "有改善，值得用新數據驗證"); self.assertEqual([B.capped(*c(*x))["result"] for x in ((g(.9, -.2801), g(.8, -.1)), (g(.9, -.1), g(.799, -.1)))], ["保留現有做法"] * 2)
         h = lambda w, y, d, q=.8, n=.03, p=.02: dict(net_win=w, yearly=y, drawdown=d, good_year=q, net=n, 隨便買=dict(net=p)); a, b, e = B.GOALS; old = {B.NONE: h(.7, .15, -.2), a: h(.9, .05, -.2), b: h(.8, .16, -.2), e: h(.749, .9, -.2)}; new = lambda x: {B.NONE: h(.7, .15, -.3), b: x}; r = B.bundled(old, new(h(.7501, .15, -.3))); self.assertEqual((r["chosen"], r["result"]), (b, "有改善，值得用新數據驗證"))
         self.assertEqual([B.bundled(old, new(x))["result"] for x in (h(.749, .15, -.3), h(.8, .149, -.3), h(.8, .15, -.3, .79), h(.8, .15, -.3, .8, .02, .02))], ["保留現有做法"] * 4)
+
+
+
+@unittest.skipIf(D is None, "未安裝研究用套件")
+class Goal(Sample):
+    """第五十四至五十七輪。"""
+    panel = Guard.panel if D is not None else None
+
+    @staticmethod
+    def flat(T=240, n=30):
+        AC = np.full((T, n), 100.); return SimpleNamespace(AO=AC.copy(), AC=AC, trade=np.ones((T, n), bool), T=T, days=np.arange(T)), np.tile(np.arange(float(n)), (T, 1)), np.ones((T, n), bool)
+
+    def test_one_basket_is_the_registered_method(self):
+        """一籃、沒有止蝕的時候，與第五十三輪的程式完全相同；每日計的結果與戶口的每一籃相同。"""
+        pn, p = self.panel(), self.pool()
+        for goal, hold in ((.03, 60), (9., 60), (.015, 20)):
+            for start in (300, 317):
+                (a, la), (b, lb) = B.bundle(pn, p.short, p.can, start, goal, hold=hold), J.crew(pn, p.short, p.can, start, goal, hold=hold); np.testing.assert_allclose(a, b, rtol=1e-12); np.testing.assert_allclose(la, lb, rtol=1e-12)
+                ts, x = J.every(pn, p.can, {"a": (goal, None)}, pn.days[250], p.short, hold=hold, draws=3); at = {t: n for n, t in enumerate(ts)}; n = 0
+                for t, e, r in lb:
+                    if t - 1 in at:
+                        self.assertAlmostEqual(x[at[t - 1], 0, 0, 0], r, places=6); self.assertEqual(x[at[t - 1], 0, 1, 0], e - t); n += 1
+                self.assertGreater(n, 3)
+        spans = {"全部": ("1900-01-01", "2100-01-01")}
+        with mock.patch.object(K, "FIRST", str(pn.days[300])):
+            old = B.daily(p, spans=spans)["10 隻，升 3% 就賣"]["全部"]
+        way = {"a": (.03, None)}; can = p.can & np.isfinite(p.y[60]); ts, x = J.every(pn, can, way, pn.days[300], p.short); new = J.tell(pn, ts, x, way, spans, 60)["a"]["全部"]
+        for k in old:
+            self.assertAlmostEqual(old[k], new[k], places=6, msg=k)
+
+    def test_stop_fading_goal_and_teams_by_hand(self):
+        """跌到界線就在下一個開市賣出；目標按已持有日數降低；分幾籃時各自滾存，不買其他籃子持有的股票。"""
+        pn, s, can = self.flat(); pn.AC[15:, :10] = 94.; pn.AO[15:, :10] = 94.; v, log = J.crew(pn, s, can, 10, stop=-.05); self.assertEqual(log[0][:2], (10, 16)); self.assertAlmostEqual(log[0][2], .94 * .998 ** 2 - 1); self.assertEqual(J.crew(pn, s, can, 10)[1][0][:2], (10, 70)); self.assertEqual(J.crew(pn, s, can, 10, stop=-.0601)[1][0][:2], (10, 70))
+        pn, s, can = self.flat(); pn.AC[12:, :10] = 101.5; pn.AO[12:, :10] = 101.5; log = J.crew(pn, s, can, 10, goal=J.FADE)[1]; self.assertEqual(log[0][:2], (10, 51)); self.assertAlmostEqual(log[0][2], 1.015 * .998 ** 2 - 1)            # 第 41 日收市（買入日是第 1 日）起，目標是 1%
+        pn.AC[12:, :10] = pn.AO[12:, :10] = 102.5; self.assertEqual(J.crew(pn, s, can, 10, goal=J.FADE)[1][0][:2], (10, 31)); pn.AC[12:, :10] = pn.AO[12:, :10] = 103.5; self.assertEqual(J.crew(pn, s, can, 10, goal=J.FADE)[1][0][:2], (10, 13)); self.assertEqual([len(J.FADE), J.FADE[19], J.FADE[20], J.FADE[39], J.FADE[40]], [60, .03, .02, .02, .01])
+        pn, s, can = self.flat(); pn.AC[60:, 5:10] = pn.AO[60:, 5:10] = 104.; v, log = J.crew(pn, s, can, 10, k=5, n=2, gap=30); self.assertEqual([x[:2] for x in log[:3]], [(10, 70), (40, 61), (61, 121)]); self.assertAlmostEqual(v[0], .5 + .5 * .998); self.assertAlmostEqual(v[31], .998); self.assertAlmostEqual(v[50], .5 * .998 * (1 + 1.04))
+        w = np.random.default_rng(3).random((240, 30)); seen = []; real = np.argpartition
+        with mock.patch.object(J.np, "argpartition", lambda a, k: seen.append((a, real(a, k)[:k])) or real(a, k)):
+            log = J.crew(pn, w, can, 10, k=5, n=3, gap=20)[1]
+        self.assertEqual(sum(np.isinf(a).sum() == 10 for a, _ in seen), len(seen) - 2); self.assertEqual([np.isinf(a).sum() for a, _ in seen[:3]], [0, 5, 10])
+
+    def test_account_and_yearly_table(self):
+        pn, p = self.panel(), self.pool(); f = str(pn.days[300]); a, b = J.account(pn, p.short, p.can, f, 4), B.account(pn, p.short, p.can, f, .03, 4); [self.assertAlmostEqual(a[k], b[k]) for k in b]
+        v, log = J.crew(pn, p.short, p.can, 300, k=5, n=2, gap=30); c = J.account(pn, p.short, p.can, f, 1, k=5, n=2, gap=30); w = v[30:] / v[30]; self.assertAlmostEqual(c["drawdown"], (w / np.maximum.accumulate(w) - 1).min()); self.assertAlmostEqual(c["end"], w[-1] - 1); self.assertAlmostEqual(c["net_win"], np.mean([x[2] > 0 for x in log]))
+        ts = np.arange(300, 306); x = np.zeros((6, 1, 2, 3)); x[:, 0, 0, 0] = [.03, .02, -.04, .01, .02, -.02]; x[:, 0, 0, 1:] = [[.01, -.01]] * 6; x[:, 0, 1] = 7; r = J.tell(pn, ts, x, {"a": 0}, {"z": (str(pn.days[300]), str(pn.days[304]))}, 1)["a"]["z"]; self.assertEqual((r["days"], r["held"]), (4, 7.)); self.assertAlmostEqual(r["net_win"], .75); self.assertAlmostEqual(r["net"], .005); self.assertAlmostEqual(r["luck_win"], .5); self.assertAlmostEqual(r["luck"], 0.); self.assertAlmostEqual(r["gain"], .02); self.assertAlmostEqual(r["loss"], -.04)
+
+    def test_rules_match_the_registration(self):
+        q = lambda w, n: dict(net_win=w, net=n); none, a, b, c = (f"10 隻，{n}" for n in J.QUICKS if n != "升 3% 就賣"); self.assertEqual(J.pick_quick({none: q(.9, .9), a: q(.8, .001), b: q(.7, .003), c: q(.699, .01)}), b); self.assertEqual(J.pick_quick({none: q(.9, .9), a: q(.65, .001), b: q(.6, .003), c: q(.5, .01)}), a)
+        s = lambda y, d: dict(yearly=y, drawdown=d); x, y, z = list(J.STOPS)[1:]; self.assertEqual(J.pick_team({J.ONE: s(.1, -.4), "b": s(.09, -.3)}), "b"); self.assertEqual(J.pick_stop({J.FREE_FALL: s(.1, -.5), x: s(.0899, -.1), y: s(.0901, -.3), z: s(.1, -.4)}), y); self.assertEqual(J.pick_stop({J.FREE_FALL: s(.1, -.5), x: s(.08, -.1)}), J.FREE_FALL)
+        t = list(J.TEAMS)[1]; day = lambda w, n, l: dict(net_win=w, net=n, luck=l); acc = lambda y, d, g, w=.8: dict(yearly=y, drawdown=d, good_year=g, net_win=w); best = dict(quick="k", teams=t, stops=x)
+        make = lambda k=(.7, .004, .003), ka=(.1, -.2, .8), tt=(.1, -.3, .9, .79), ss=(.0901, -.2799, .5, .75): dict(quick={"k": day(*k)}, quick_account={"k": acc(*ka), J.QUICK: acc(.1, -.2, .8)}, teams={J.ONE: acc(.1, -.3, .9), t: acc(*tt)}, stops={J.FREE_FALL: acc(.1, -.3, .9), x: acc(*ss)}); yes, no = "有改善，值得用新數據驗證", "保留現有做法"; j = lambda **k: {n: v["result"] for n, v in J.judge(best, make(), make(**k)).items()}
+        self.assertEqual(j(), dict(quick=yes, teams=yes, stops=yes))
+        for k in ((.699, .004, .003), (.7, -.001, -.002), (.7, .003, .003)):
+            self.assertEqual(j(k=k), dict(quick=no, teams=yes, stops=yes))
+        for k in ((.099, -.2, .8), (.1, -.2, .799)):
+            self.assertEqual(j(ka=k)["quick"], no)
+        for k in ((.1, -.3, .899, .8), (.1, -.301, .9, .8), (.1, -.3, .9, .789)):
+            self.assertEqual(j(tt=k), dict(quick=yes, teams=no, stops=yes))
+        for k in ((.0899, -.2799, .5, .75), (.0901, -.2801, .5, .75), (.0901, -.2799, .5, .749)):
+            self.assertEqual(j(ss=k), dict(quick=yes, teams=yes, stops=no))
+        self.assertEqual(J.judge(best | dict(teams=J.ONE, stops=J.FREE_FALL), make(), make())["teams"]["result"], no)
 
 
 if __name__ == "__main__":
