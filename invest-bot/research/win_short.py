@@ -143,7 +143,10 @@ def each_day(g, k, cost, spans, h, by_year=False):
     n = g.can.sum(1); mean = lambda v: np.where(n > 30, np.where(g.can, v, 0).sum(1) / np.maximum(n, 1), np.nan); t, i = g.pick(g.short, g.can, k); each = lambda v: np.where(np.bincount(t, minlength=len(n)) == k, np.bincount(t, v[t, i], len(n)) / k, np.nan)
     a, w, p, q, x = each(g.y) - cost, each((g.y > cost).astype(float)), mean(g.y) - cost, mean(g.y > cost), {}; good = np.isfinite(a) & np.isfinite(p)
     for span, (c, e) in spans.items():
-        z = (g.days >= c) & (g.days < e); d, u = (np.where(good, v, np.nan)[z] for v in (a - p, w - q)); z &= good; x[span] = dict(net_win=float(w[z].mean()), pool_win=float(q[z].mean()), win_t=apart(u, h), net=float(a[z].mean()), pool_net=float(p[z].mean()), net_t=apart(d, h), days=int(z.sum()))
+        z = (g.days >= c) & (g.days < e); d, u = (np.where(good, v, np.nan)[z] for v in (a - p, w - q)); z &= good
+        if not z.any():
+            continue
+        x[span] = dict(net_win=float(w[z].mean()), pool_win=float(q[z].mean()), win_t=apart(u, h), net=float(a[z].mean()), pool_net=float(p[z].mean()), net_t=apart(d, h), days=int(z.sum()))
     if by_year:
         year = np.array([d[:4] for d in g.days]); x["years"] = {y: [float(v[z].mean()) for v in (w, q, a, p)] for y in sorted(set(year[g.days >= FIRST])) for z in [(year == y) & (g.days >= FIRST) & good] if z.any()}
     return x
@@ -151,7 +154,7 @@ def each_day(g, k, cost, spans, h, by_year=False):
 
 def everyday(data, out):
     """第三輪的核實：模擬戶口只有很少買入日，運氣影響很大。這裏把每一個交易日都當作買入日。"""
-    b = D.load(data); s, moves, vol = ratio(np.load(f"{out}/short.npy").astype(float)), moving(b.AC), D.roll(b.R, 60).std().to_numpy(); calm = place(vol, b.full) <= .5; m = pd.Series(b.AC[:, b.spy].astype(float)); bull, r = (m > m.rolling(200).mean()).to_numpy()[:, None], {}; two = {"2009-09 至 2018-07": (FIRST, MIDDLE), "2018-08 至 2026": ("2018-08-30", LAST)}
+    b = D.load(data); s, moves, vol = ratio(np.load(f"{out}/short.npy").astype(float)), moving(b.AC), D.roll(b.R, 60).std().to_numpy(); calm = place(vol, b.full) <= .5; m = pd.Series(b.AC[:, b.spy].astype(float)); bull, r = (m > m.rolling(200).mean()).to_numpy()[:, None], {}; two = {"2009-09 至 2018-07": (FIRST, MIDDLE), "2018-08 至 2026": ("2018-08-30", LAST), "2021 至 2026": ("2021-01-01", LAST)}              # 第三段供報告與其他模型的同一段考試比較
     for h in LONGER:
         for name, gate in (("任何時候", True), ("大市在 200 日線之上", bull)):
             g = Group(b.days, b.full & calm & moves & gate, D.forward(b, h).astype(float), s, vol, moves, h)
