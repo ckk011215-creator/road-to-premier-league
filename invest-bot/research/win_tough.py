@@ -3,6 +3,7 @@
       python win_tough.py shape  --data 資料夾 --out 資料夾 --span old 或 new          目標、最長日數、每隔幾日看一次
       python win_tough.py worst  --data 資料夾 --out 資料夾 --span old、new 或 long     最差的買賣、連贏連輸、最久未返回高位
       python win_tough.py years  --data 資料夾 --out 資料夾                            逐個曆年的回報
+      python win_tough.py part   --data 資料夾 --out 資料夾 --span new、all、2000、2008 或 long    只投入 50% 或 75%
 資料夾由 win_data.py 及 win_short.py 產生。結果寫入 results/win_rate_tough.json，只有統計數字。"""
 import argparse, fcntl, itertools, json, os, warnings
 import numpy as np
@@ -82,6 +83,11 @@ def years(data, out):
     return {n: {str(y): dict(middle=float(np.median(v)), low=float(np.quantile(v, .1)), high=float(np.quantile(v, .9))) for y, v in x.items() if v} for n, x in r.items()} | {"標準普爾 500（連股息）": {str(y): dict(middle=float(m[last[y]] / m[last[y - 1]] - 1)) for y in range(2010, 2027)}}
 
 
+def part(data, out, span):
+    """與第一百零六輪相同的做法及評分，只計「第 60 日賣」及這一輪的賣法。"""
+    return M.safe(data, out, span, [BASE, PICK])
+
+
 if __name__ == "__main__":
-    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["cost", "shape", "worst", "years"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--span", choices=list(M.SPANS)); a = ap.parse_args()
-    r = {"years": years(a.data, a.out)} if a.stage == "years" else {f"{a.stage}_{a.span}": dict(cost=cost, shape=shape, worst=worst)[a.stage](a.data, a.out, a.span)}; merge(r); print(json.dumps(r, ensure_ascii=False, indent=1))
+    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["cost", "shape", "worst", "years", "part"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--span", choices=list(M.SPANS)); a = ap.parse_args()
+    r = {"years": years(a.data, a.out)} if a.stage == "years" else {f"{a.stage}_{a.span}": dict(cost=cost, shape=shape, worst=worst, part=part)[a.stage](a.data, a.out, a.span)}; merge(r); print(json.dumps(r, ensure_ascii=False, indent=1))
