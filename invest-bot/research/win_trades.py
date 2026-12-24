@@ -1,9 +1,10 @@
-"""第九十九輪：逐宗場外沽空成交，分開散戶及大戶的沽空。規則在計算之前寫在 WIN_RATE.md。
+"""第九十九及一百零一輪：逐宗場外沽空成交，分開散戶及大戶的沽空，以及一日之內甚麼時候沽空。規則在計算之前寫在 WIN_RATE.md。
 用法：gcc -O2 -o trades trades.c -lz
       python win_trades.py fetch --data 資料夾 --keep 資料夾 --tool 編譯好的程式 --agent "程式名稱" --first 2009-08 --last 2018-07
       python win_trades.py pack  --data 資料夾 --keep 資料夾 --out 資料夾
       python win_trades.py first --data 資料夾 --keep 資料夾 --out 資料夾          2018-07 之前：決定是否下載之後的檔案
       python win_trades.py second --data 資料夾 --keep 資料夾 --out 資料夾         2018-08 之後：確認
+      python win_trades.py clock --data 資料夾 --keep 資料夾 --out 資料夾          第一百零一輪，2018-07 之前；確認用 clock_late
 --data 及 --out 由 win_data.py 及 win_short.py 產生；--keep 存放每月合計。結果寫入 results/win_rate_trades.json，只有統計數字。
 fetch 由 cdn.finra.org 下載每月檔案，邊下載邊加總，不留下原始檔案；每月每個代號只留下各組的股數及宗數。pack 按當時的代號對回公司，並與每日檔案核對。"""
 import argparse, fcntl, json, os, subprocess, time, warnings
@@ -116,6 +117,24 @@ def measures(short, part, at):
     a, b, c, d = (np.where((at >= 0)[:, None], part[k][np.maximum(at, 0)], np.nan) for k in ("buy", "sell", "rest", "large")); r = short; return {MAIN: (1 - a) * r / (1 - a * r), REST: c * r / (1 - a * r - b * r), SHORTS: b * r, LARGE: d * r, BUYS: -a * r}
 
 
+OPEN, MIDDAY, EARLY = CLOCK = ("己：只計開市首半小時的沽空", "庚：只計中段的沽空", "辛：剔除收市前半小時的沽空")
+
+
+def clock(X):
+    """第一百零一輪。每月每間公司，正常交易時間之內，三段時間各佔沽空股數的比例。"""
+    v = X[..., :CELLS].astype(float).reshape(*X.shape[:2], 4, 4, 4)[..., :3].sum((2, 3)); all_ = v.sum(-1); return v / np.where(all_ > 0, all_, np.nan)[..., None]
+
+
+def hours(short, part, at):
+    """第一百零一輪的三種計法，全部愈低愈好。"""
+    h = np.where((at >= 0)[:, None, None], part[np.maximum(at, 0)], np.nan); return {OPEN: h[..., 0] * short, MIDDAY: h[..., 1] * short, EARLY: (1 - h[..., 2]) * short}
+
+
+def pick(r, span):
+    """第一百零一輪登記的揀選條件：t 值最高的一種，要高過現有最少 0.3。"""
+    t = {n: r[n]["fifth"][span]["t"] for n in (NOW, *CLOCK)}; best = max(CLOCK, key=t.get); return dict(t=t, best=best, go_on=bool(t[best] >= t[NOW] + BETTER))
+
+
 def compare(p, X, can, spans):
     """每種計法與現有做法，用同一批公司及日子比較：最低五分之一（持有 20 日），每次 2 隻（持有 60 日）。"""
     z = N.inside(p.b.days, spans); r = {n: dict(fifth=W.fifth(W.group(p, 20, can, v), spans), two=H.each_day(W.group(p, 60, can, v), 2, 2 * W.SIDE, spans, 60, need=W.NEED)) for n, v in ({NOW: p.short} | X).items()}
@@ -153,6 +172,12 @@ def second(data, out, keep, chosen):
     p, part, at, X, can, ms, same = load(data, out, keep); r = compare(p, X, can, N.TWO); q = N.inside(p.b.days, N.TWO)[NEW]; return r | dict(coverage=float(can[q].sum(1).mean() / p.can[q].sum(1).mean()), same=dict(median=float(np.median(same[:, 0])), lowest=float(same[:, 0].min()), close=float(np.average(same[:, 1], weights=same[:, 2]))), picture=picture(part, can, at, ms), verdict={n: confirm(r, n, NEW) for n in chosen})
 
 
+def timed(data, out, keep, late=False):
+    """第一百零一輪。late=False：只看 2018-07 之前，揀選；late=True：2018-08 之後，確認揀中的一種。"""
+    f = np.load(f"{keep}/trades.npz"); p = N.Pool(data, out, holds=(20, 60), fix=B.whole); ms = [str(m) for m in f["months"]]; X = hours(p.short, clock(f["x"]), latest(p.b.days, ms)); can = p.can & np.logical_and.reduce([np.isfinite(v) for v in X.values()]); spans = N.TWO if late else {OLD: N.TWO[OLD]}; r = compare(p, X, can, spans)
+    return r | dict(verdict=confirm(r, json.load(open(f"{HERE}/results/win_rate_trades.json"))["clock"]["verdict"]["best"], NEW) if late else pick(r, OLD))
+
+
 def merge(r):
     p = f"{HERE}/results/win_rate_trades.json"
     with open(f"{p}.lock", "w") as lock:
@@ -161,10 +186,12 @@ def merge(r):
 
 
 if __name__ == "__main__":
-    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["fetch", "pack", "first", "second"]); ap.add_argument("--data", required=True); ap.add_argument("--keep", required=True); ap.add_argument("--out"); ap.add_argument("--tool"); ap.add_argument("--agent"); ap.add_argument("--first"); ap.add_argument("--last"); a = ap.parse_args()
+    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["fetch", "pack", "first", "second", "clock", "clock_late"]); ap.add_argument("--data", required=True); ap.add_argument("--keep", required=True); ap.add_argument("--out"); ap.add_argument("--tool"); ap.add_argument("--agent"); ap.add_argument("--first"); ap.add_argument("--last"); a = ap.parse_args()
     if a.stage == "fetch":
         fetch(a.data, a.keep, os.path.abspath(a.tool), a.agent, a.first, a.last)
     elif a.stage == "pack":
         ms, X, same = pack(a.data, a.keep, a.out); print(ms[0], ms[-1], len(ms)); [print(m, *(round(v, 3) for v in q)) for m, q in zip(ms, same)]
+    elif a.stage.startswith("clock"):
+        r = {a.stage: timed(a.data, a.out, a.keep, a.stage == "clock_late")}; merge(r); print(json.dumps(r, ensure_ascii=False, indent=1))
     else:
         r = {"first": first(a.data, a.out, a.keep)} if a.stage == "first" else {"second": second(a.data, a.out, a.keep, json.load(open(f"{HERE}/results/win_rate_trades.json"))["first"]["verdict"]["judge"])}; merge(r); print(json.dumps(r, ensure_ascii=False, indent=1))
