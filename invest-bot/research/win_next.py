@@ -98,8 +98,7 @@ def dip(p):
 # ---------------------------------------------------------------- 第十五輪
 
 def unusual(p, n=250):
-    """每日全部成分股的沽空比例平均，與自己過去 n 日比較：高於平常是正數，低於平常是負數。只用當日或之前的數據。"""
-    x = np.where(p.b.full, p.short, np.nan); m = pd.Series(np.where(np.isfinite(x).sum(1) > 100, np.nansum(x, 1) / np.maximum(np.isfinite(x).sum(1), 1), np.nan)); return ((m - m.rolling(n).mean()) / m.rolling(n).std()).to_numpy()
+    return H.unusual(p.b.full, p.short, n)
 
 
 def crowd(p):

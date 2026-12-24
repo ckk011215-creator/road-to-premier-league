@@ -160,6 +160,7 @@ class Whole(unittest.TestCase):
 
     def test_low_short_paper_trades(self):
         """低沽空版的虛擬交易：只買較平穩、會郁動、沽空比例最低的兩隻，次日開市價買入，而且不受之後的數據影響。"""
+        few = mock.patch.object(K, "LEAST", 20); few.start(); self.addCleanup(few.stop)                               # 測試樣本只有約 40 間公司
         b, start = self.b, "2012-03-01"; rng = np.random.default_rng(6); S = np.stack([rng.uniform(1, 5, b.full.shape), np.full(b.full.shape, 10.)]); rule = json.load(open(f"{Z.HERE}/results/win_rate_short.json"))["forward"]; rows, days, nxt = Z.record(b, S, rule, start, 160.); T = len(b.days); at = {d: n for n, d in enumerate(b.days)}; name = {n: j for j, n in enumerate(b.names)}
         self.assertEqual((rule["k"], rule["holds"], rule["days"], rule["need"], rule["still"]), (2, [60, K.HOLD], 20, 15, K.STILL)); self.assertEqual(rows[0]["bought"], start); self.assertEqual(len(days), T - at[start]); self.assertEqual(nxt["after"], b.days[-1]); ratio = K.ratio(S); vol = D.roll(b.R, 60).std().to_numpy(); moves = K.moving(b.AC); m = pd.Series(b.AC[:, b.spy].astype(float)); up = (m > m.rolling(200).mean()).to_numpy(); self.assertEqual({up[at[d["bought"]] - 1] for d in days}, {True, False})
         for h in rule["holds"]:
@@ -180,7 +181,12 @@ class Whole(unittest.TestCase):
             else:
                 self.assertAlmostEqual(y["gross"], x["60"]["gross"], places=9); self.assertEqual(y["sold"], x["60"]["done"])
             self.assertLess(y["net"], y["gross"])
-        T = 880; part = D.prepare(cut(SimpleNamespace(**{k: getattr(b, k) for k in RAW}), T)); c = Z.record(part, S[:, :T], rule, start, 160.)[0]; self.assertEqual([(x["bought"], x["ticker"], x["up"]) for x in c], [(x["bought"], x["ticker"], x["up"]) for x in rows][:len(c)]); self.assertGreater(len(c), 80)
+        mean = lambda d: float(np.nanmean(np.where(b.full[d], ratio[d], np.nan)))                                     # 觀察欄：與逐日手算相同，分成兩邊之後宗數不變，不影響買賣
+        for x in days[::40]:
+            d = at[x["bought"]] - 1; m = np.array([mean(e) for e in range(d - 249, d + 1)]); self.assertAlmostEqual(x["market"], (m[-1] - m.mean()) / m.std(ddof=1), places=3)
+        q = s["market"]; self.assertEqual(q["低於平常"]["finished"] + q["高於平常"]["finished"], s["60"]["finished"]); low = [x["60"]["net"] for x in rows if x["60"]["done"] and x["market"] < 0]; self.assertAlmostEqual(q["低於平常"]["net"], np.mean(low)); self.assertEqual(q["低於平常"]["finished"], len(low)); self.assertIsNone(empty["market"]["高於平常"]["win"])
+        first = at[start] - 1; none = S.copy(); none[:, :first - 100] = np.nan; early = Z.record(b, none, rule, start, 160.)[0]; self.assertIsNone(early[0]["market"]); self.assertEqual([x["ticker"] for x in early], [x["ticker"] for x in rows]); self.assertEqual(Z.BACK, 20 + 249)
+        T = 880; part = D.prepare(cut(SimpleNamespace(**{k: getattr(b, k) for k in RAW}), T)); c = Z.record(part, S[:, :T], rule, start, 160.)[0]; keys = ("bought", "ticker", "up", "market"); self.assertEqual([[x[k] for k in keys] for x in c], [[x[k] for k in keys] for x in rows][:len(c)]); self.assertGreater(len(c), 80)
 
     def test_short_files_must_be_complete(self):
         """沽空檔案未公布或者不齊全就停止，不可以用缺少一日的數據計分；已下載的不會再下載。"""

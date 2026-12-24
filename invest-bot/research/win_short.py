@@ -15,6 +15,7 @@ import win_data as D, win_rate as R
 from win_news import newey
 
 HERE = os.path.dirname(os.path.abspath(__file__)); HOLD, STILL = 20, .004     # 持有日數；過去 15 日每日波幅低於 0.4% 當作「幾乎不動」，多數是已公布被收購、等待完成的公司
+LEAST = 100                                                                        # 計全市場平均時，最少要有多過這個數目的公司
 FIRST, MIDDLE, LAST = "2009-09-01", "2018-08-01", "2027-01-01"; SPANS = {"2009-09 至 2018-07": (FIRST, MIDDLE), "2018-08 至 2026": (MIDDLE, LAST), "全期": (FIRST, LAST)}
 LONGER = (10, 20, 40, 60); SPLIT = {"old": (FIRST, "2018-07-31"), "new": ("2018-08-30", LAST)}           # 新一段由 8 月底開始，因為新格式的沽空數據在 8 月 1 日才有，要先儲夠 20 日
 WAYS = {"2 隻，IBKR 收費": (2, "ibkr"), "5 隻，免佣券商": (5, "free"), "10 隻，免佣券商": (10, "free")}
@@ -27,6 +28,11 @@ def total(a, n, need=1):
 def ratio(S, n=20, need=15):
     """S：沽空量及總成交量兩個「日 × 公司」矩陣。過去 n 日最少要有 need 日數據。"""
     a, b = (total(x, n, need) for x in S); return np.where(b > 0, a / np.where(b > 0, b, 1), np.nan)
+
+
+def unusual(full, short, n=250):
+    """每日全部成分股的沽空比例平均，與自己過去 n 日比較：高於平常是正數，低於平常是負數。只用當日或之前的數據。"""
+    x = np.where(full, short, np.nan); k = np.isfinite(x).sum(1); m = pd.Series(np.where(k > LEAST, np.nansum(x, 1) / np.maximum(k, 1), np.nan)); return ((m - m.rolling(n).mean()) / m.rolling(n).std()).to_numpy()
 
 
 def moving(AC):
