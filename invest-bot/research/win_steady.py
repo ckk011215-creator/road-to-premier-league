@@ -26,11 +26,11 @@ def target(pn, t, e, i, p, take, cut):
     x = int(np.argmax(hit)); o = pn.AO[t + x, i] if x and np.isfinite(pn.AO[t + x, i]) else p; return t + x, float(min(o, p * (1 - cut)) if down[x] else max(o, p * (1 + take)))
 
 
-def ladder(pn, score, can, kind, start, step=0, spread=False, k=2, hold=HOLD, capital=R.CAPITAL, stop=None, leave=None, take=0., cut=0.):
+def ladder(pn, score, can, kind, start, step=0, spread=False, k=2, hold=HOLD, capital=R.CAPITAL, stop=None, leave=None, take=0., cut=0., fee="ibkr"):
     """k 注各自獨立：第 n 注在 start + n × step 那日開市買入，持有 hold 日後在開市賣出，同一個開市再買下一隻。score 愈細愈先買，用前一日收市的資料。
     spread：不可以與其他注正在持有的股票屬於同一行業。stop：前一日收市有警號就不買；leave：收市有警號，下一個開市就賣出。
-    take、cut：盤中止賺及止蝕（0 代表不設），同一日兩個價位都到，當作先止蝕。傳回每日總值（由 start 起）及交易紀錄（買入日, 賣出日, 公司, 未扣費, 扣費後）。"""
-    pct, usd = R.costs(capital)["ibkr"]; stake = usd / k; cash = [stake] * k; V = np.full((k, pn.T - start), stake); have = [(-1, -1)] * k; until = {}; log = []; todo = [(start + n * step, n) for n in range(k)]
+    take、cut：盤中止賺及止蝕（0 代表不設），同一日兩個價位都到，當作先止蝕。fee：ibkr 或 free（免佣券商）。傳回每日總值（由 start 起）及交易紀錄（買入日, 賣出日, 公司, 未扣費, 扣費後）。"""
+    pct, usd = R.costs(capital)[fee]; stake = capital * R.FX / k; cash = [stake] * k; V = np.full((k, pn.T - start), stake); have = [(-1, -1)] * k; until = {}; log = []; todo = [(start + n * step, n) for n in range(k)]
     while todo:
         t, n = heapq.heappop(todo)
         if t >= pn.T:
@@ -62,7 +62,7 @@ def look(pn, score, can, kind, first, step, spread, shifts=SHIFTS, k=2, **alarm)
     """由 shifts 個相鄰的日子分別開始。全部由最後一注買入那日起計，所以沒有買齊之前的日子不計。"""
     i0 = int(np.searchsorted(pn.days, first)); r = []; ready = max(step * (k - 1) - 1, 0)
     for j in range(shifts):
-        v, log = ladder(pn, score, can, kind, i0 + j, step, spread, k, **alarm); v = v[ready:] / v[ready]; w = np.array([x[4] for x in log]); year = v[252:] / v[:-252] - 1; r.append(dict(total=v[-1] - 1, yearly=v[-1] ** (252 / len(v)) - 1, drawdown=(v / np.maximum.accumulate(v) - 1).min(), net_win=(w > 0).mean(), net=w.mean(), trades=len(w), good_quarter=(v[60:] > v[:-60]).mean(), good_year=(year > 0).mean(), bad_year=np.quantile(year, .1)))
+        v, log = ladder(pn, score, can, kind, i0 + j, step, spread, k, **alarm); v = v[ready:] / v[ready]; w = np.array([x[4] for x in log]); year = v[252:] / v[:-252] - 1; r.append(dict(total=v[-1] - 1, yearly=v[-1] ** (252 / len(v)) - 1, drawdown=(v / np.maximum.accumulate(v) - 1).min(), net_win=(w > 0).mean(), net=w.mean(), trades=len(w), good_month=(v[21:] > v[:-21]).mean(), good_quarter=(v[60:] > v[:-60]).mean(), good_year=(year > 0).mean(), bad_year=np.quantile(year, .1)))
     return {m: float(np.mean([x[m] for x in r])) for m in r[0]} | dict(worst_tenth=float(np.quantile([x["total"] for x in r], .1)), best_tenth=float(np.quantile([x["total"] for x in r], .9)), worst_drawdown=float(min(x["drawdown"] for x in r)))
 
 
