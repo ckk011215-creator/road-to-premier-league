@@ -2,6 +2,7 @@
 用法：python win_cost.py fees  --data 資料夾 --out 資料夾 --span old 或 new      第五十八輪：每邊收費 0.20%、0.10%、0.05%
       python win_cost.py keep  --data 資料夾 --out 資料夾 --span old 或 new      第五十九輪：換股時，仍然合格的股票不賣
       python win_cost.py force --data 資料夾 --out 資料夾                        第六十輪：訊號特別強才買
+      python win_cost.py after --data 資料夾 --out 資料夾                        報告用，只作描述：任何一年之後的範圍
 資料夾由 win_data.py 及 win_short.py 產生。結果寫入 results/win_rate_cost.json，只有統計數字。"""
 import argparse, fcntl, json, os, warnings
 import numpy as np
@@ -136,9 +137,23 @@ def picky(r):
     a, b, d = r[OLD], r[NEW], "強減弱，20 日"; ok = {"揀選段：強的日子額外回報較高，t 值至少 2.0": a[d]["gap"] > 0 and a[d]["t"] >= 2, "確認段：方向相同，t 值至少 1.5": b[d]["gap"] > 0 and b[d]["t"] >= 1.5, "確認段：勝率高至少 3 點": b["最強三分之一"]["win"] >= b["全部"]["win"] + .03}; return dict(checks=ok, result="只在訊號強的日子買" if all(ok.values()) else KEEP)
 
 
+# ---------------------------------------------------------------- 報告用，只作描述
+
+def after(data, out, qs=(.1, .5, .9)):
+    """2018-08 至 2026，由任何一日開始，一年之後的升跌：第 10、50、90 百分位。另外列出 2 隻、不設止賺，2021 至 2026 的勝率。"""
+    first, until = H.SPLIT["new"]; pn, s, can = B.prepare(data, out, until); r = {}; i0 = int(np.searchsorted(pn.days, first))
+    for side in (EXCHANGE, DOLLAR):
+        x = SIDES[side]; go = lambda step, hold, **k: Y.look(pn, s, can, None, first, step, False, hold=hold, fee=(x, 0.), qs=qs, **k)["after"]
+        r[side] = {n: go(step, hold, take=0. if take > 1 else take) for n, (hold, take, step) in PAIRS.items()}; r[side]["10 隻，每 6 日買 1 隻，持有 60 日"] = go(6, 60, k=10); r[side]["10 隻，投入 75%"] = go(6, 60, k=10, part=np.full(pn.T, .75))
+        for n, (goal, hold) in WHOLES.items():
+            v = [G.crew(pn, s, can, i0 + j, goal=goal, hold=hold, side=x)[0] for j in range(Y.SHIFTS)]; r[side][n] = Y.after(np.concatenate([w[252:] / w[:-252] - 1 for w in v]), qs)["after"]
+    p = N.Pool(data, out, fix=B.whole); late = lambda h, x: Q.deal(p, *E.picks(p, h), E.LATE, h, 9., 2 * x)["2021 至 2026"]["net_win"]
+    return r | {"2 隻，2021 至 2026 的勝率": {n: {f"持有 {h} 日": late(h, x) for h in (20, 60)} for n, x in SIDES.items()}}
+
+
 if __name__ == "__main__":
-    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["fees", "keep", "force"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--span", choices=["old", "new"], default="old"); a = ap.parse_args(); q = lambda x: {k: q(v) for k, v in x.items()} if isinstance(x, dict) else round(x, 4) if isinstance(x, float) else x
-    x = force(a.data, a.out) if a.stage == "force" else dict(fees=fees, keep=keep)[a.stage](a.data, a.out, a.span); r = merge({a.stage + ("" if a.stage == "force" else f"_{a.span}"): x})
+    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["fees", "keep", "force", "after"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--span", choices=["old", "new"], default="old"); a = ap.parse_args(); q = lambda x: {k: q(v) for k, v in x.items()} if isinstance(x, dict) else round(x, 4) if isinstance(x, float) else x
+    one = {"force": force, "after": after}.get(a.stage); x = one(a.data, a.out) if one else dict(fees=fees, keep=keep)[a.stage](a.data, a.out, a.span); r = merge({a.stage + ("" if one else f"_{a.span}"): x})
     if a.stage == "force":
         v = picky(x); merge({"force_verdict": v}); print(v)
     if a.stage == "keep" and {"keep_old", "keep_new"} <= set(r):
