@@ -65,7 +65,7 @@ def judge(data, keep):
         for i in firms:
             p, cut = series(b, i, d); r[f"{b.names[i]}_{s}"] = marks(p, cut, np.load(f"{keep}/{b.names[i]}_{s}.npy"))
     keys = list(next(iter(r.values()))); by = {s: {k: float(np.mean([v[k] for n, v in r.items() if n.endswith(f"_{s}")])) for k in keys} for s in SEEDS}; every = {k: float(np.mean([v[k] for v in r.values()])) for k in keys}
-    return dict(start=str(b.days[d]), end=str(b.days[-1]), firms=len(firms), seeds=by, mean=every, better_error=sum(v["error"] < v["error_same"] for v in r.values()), better_follow=sum(v["follow"] > v["hold"] for v in r.values()), r2_middle=float(np.median([v["r2"] for v in r.values()])), r2_same_middle=float(np.median([v["r2_same"] for v in r.values()])), right_range=[float(np.quantile([v["right"] for v in r.values()], q)) for q in (.1, .5, .9)], count=len(r))
+    return dict(start=str(b.days[d]), end=str(b.days[-1]), firms=len(firms), seeds=by, mean=every, better_error=int(sum(v["error"] < v["error_same"] for v in r.values())), better_follow=int(sum(v["follow"] > v["hold"] for v in r.values())), r2_middle=float(np.median([v["r2"] for v in r.values()])), r2_same_middle=float(np.median([v["r2_same"] for v in r.values()])), right_range=[float(np.quantile([v["right"] for v in r.values()], q)) for q in (.1, .5, .9)], count=len(r))
 
 
 if __name__ == "__main__":
