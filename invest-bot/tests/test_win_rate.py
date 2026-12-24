@@ -1,10 +1,14 @@
 """短線勝率研究的測試：不偷看未來、成交價及收費正確、與已凍結的引擎一致。需要 research/requirements.txt 的套件；沒有安裝就略過。"""
+import email.message
 import gzip
+import io
 import os
 import sys
 import tempfile
 import unittest
+import urllib.error
 from types import SimpleNamespace
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.environ.get("WIN_RATE_SRC", os.path.join(ROOT, "research")), os.path.join(ROOT, "research")]
@@ -15,12 +19,15 @@ try:
     import stock_swing
     import win_data as D
     import win_exam as X
+    import win_filings as S
+    import win_filings_test as T
     import win_lessons as L
     import win_model as M
     import win_month as H
     import win_news as W
     import win_public_ai as P
     import win_rate as R
+    import win_rawprice as B
 except ImportError:
     D = None
 
@@ -186,6 +193,89 @@ class PublicAI(unittest.TestCase):
     def test_dropout_strategy(self):
         rng = np.random.default_rng(6); C = 50 * np.cumprod(1 + rng.normal(0, .01, (60, 8)), axis=0); S = np.tile(np.arange(8.), (60, 1)); r, turn = P.dropout(S, C, 1, 59, 0., top=3, drop=1); self.assertEqual(turn, 0); self.assertAlmostEqual(float(np.prod(1 + r)), float((C[59, 5:] / C[1, 5:]).mean()), places=9)
         self.assertAlmostEqual(P.dropout(S, C, 1, 59, .01, top=3, drop=1)[0][0] + 1, .99 * (r[0] + 1), places=9); S[30:] = -S[30:]; self.assertGreater(P.dropout(S, C, 1, 59, 0., top=3, drop=1)[1], 0)
+
+
+
+@unittest.skipIf(D is None, "沒有安裝研究用的套件")
+class Filings(unittest.TestCase):
+    """公司財報及沽空量：還原真實股價、改正單位、分辨拆股、不偷看未來。"""
+    start = 734503                                                                                   # 2012 年 1 月 1 日
+
+    def docs(self, shares, n=12):
+        d = lambda k: self.start + 91 * k
+        return [dict(filed=d(k) + 40, end=d(k), cover=(d(k) + 30, shares(k)), public=None, v=dict(
+            shares={(d(k) - 90, d(k)): shares(k), (d(k) - 455, d(k) - 365): shares(k)}, ni={(d(k) - 90, d(k)): 1e7 + k * 1e6}, eps={(d(k) - 90, d(k)): .1 + .01 * k, (d(k) - 455, d(k) - 365): .08 + .01 * k}, assets={(d(k), d(k)): 5e9 + k * 1e8})) for k in range(n)]
+
+    def test_true_prices_from_whole_cents(self):
+        rng = np.random.default_rng(3); days = pd.bdate_range("2011-01-03", periods=700).strftime("%Y-%m-%d").to_numpy().astype(str); f = np.where(np.arange(700) < 300, 3 / .87, np.where(np.arange(700) < 500, 1 / .87, 1.))
+        true = np.round(60 * np.cumprod(1 + rng.normal(0, .015, 700)) * np.where(np.arange(700) < 300, 3, 1), 2); A, events = B.path((true / f).astype(np.float32).astype(float), days, 0)        # 第 300 日一拆三，第 500 日分拆業務
+        self.assertGreater(np.mean(np.abs(A / f - 1) < 1e-4), .99); self.assertEqual(len(events), 2); [self.assertAlmostEqual(r, x, places=3) for (_, r), x in zip(events, (1 / .87, 3.))]; [self.assertLess(abs(int(np.searchsorted(days, d)) - k), 4) for (d, _), k in zip(events, (500, 300))]
+
+    def test_wrong_units_are_fixed(self):
+        docs = self.docs(lambda k: 1e8); docs[4]["v"]["shares"] = {p: x / 1000 for p, x in docs[4]["v"]["shares"].items()}; self.assertEqual({S.latest_shares(q) for q in S.units(docs, lambda d: 50.)}, {1e8})
+
+    def test_split_or_spinoff(self):
+        when = [["2013-01-15", 2.]]; kinds, per = S.splits(self.docs(lambda k: 1e8 if k < 4 else 2e8), when); self.assertEqual([k[2] for k in kinds], [True]); self.assertEqual(per.tolist(), [2.] * 4 + [1.] * 8)
+        kinds, per = S.splits(self.docs(lambda k: 1e8), [["2013-01-15", 1.15]]); self.assertEqual([k[2] for k in kinds], [False]); self.assertEqual(set(per), {1.})
+
+    def test_quarter_and_year(self):
+        b, y = S.Book(), self.start; b.add(dict(v=dict(ni={(y, y + 90): 10., (y, y + 181): 25., (y, y + 273): 45., (y, y + 365): 70., (y + 366, y + 456): 14.})), 1.)
+        self.assertEqual([b.quarter("ni", y + e) for e in (90, 181, 273, 365)], [10., 15., 20., 25.]); self.assertEqual((b.year("ni", y + 365), b.year("ni", y + 456)), (70., 74.)); self.assertTrue(np.isnan(b.year("ni", y + 181)))
+
+    def test_reports_ignore_later_filings(self):
+        docs = self.docs(lambda k: 1e8 * (1 + k / 100)); docs[8]["v"]["ni"][(docs[3]["end"] - 90, docs[3]["end"])] = -5e8; per = np.ones(12); whole = S.reports(docs, per); self.assertEqual(len(whole), 12)       # 第 9 份改寫了第 4 期的盈利
+        for n in (3, 6, 9):
+            np.testing.assert_equal(S.reports(docs[:n], per[:n]), whole[:n])
+
+    def test_old_symbols(self):
+        self.assertEqual([S.symbols("META", d)[0] for d in ("2015-01-05", "2022-06-08", "2022-06-09")], ["FB", "FB", "META"]); self.assertEqual(S.symbols("ABC-201001", "2009-08-03"), ["ABC"])
+
+    def test_short_interest_dates(self):
+        self.assertEqual(S.settlements(pd.bdate_range("2021-05-20", "2021-08-04").strftime("%Y-%m-%d")), ["2021-05-31", "2021-06-15", "2021-06-30", "2021-07-15", "2021-07-30"])
+
+    def test_upcoming_results_use_last_year_only(self):
+        p = SimpleNamespace(days=pd.bdate_range("2018-01-01", periods=560).strftime("%Y-%m-%d").to_numpy().astype(str), T=560, names=np.array(["A", "B"]), out="")
+        real = {"A": [40, 290], "B": [40]}                                                             # A 比去年提早公布；第 290 日收市之後就不再算
+        with mock.patch.object(T, "companies", return_value={n: n for n in "AB"}), mock.patch.object(T, "announced", side_effect=lambda ids, out, dates: real[ids]):
+            r = T.upcoming(p)
+        self.assertEqual(np.flatnonzero(r[:400, 0]).tolist(), list(range(280, 290))); self.assertEqual(np.flatnonzero(r[:, 1]).tolist(), list(range(280, 299)))       # 預計日為第 300 日
+
+    def test_missing_file_is_not_a_refusal(self):
+        def reply(code, body, zipped):
+            h = email.message.Message(); h["Content-Encoding"] = "gzip" if zipped else "identity"; return urllib.error.HTTPError("https://example.com", code, "", h, io.BytesIO(gzip.compress(body) if zipped else body))
+        gone = b"<?xml version='1.0'?><Error><Code>AccessDenied</Code></Error>"
+        for code, body, zipped in ((404, b"", False), (403, gone, False), (403, gone, True)):
+            with mock.patch("urllib.request.urlopen", side_effect=reply(code, body, zipped)):
+                self.assertIsNone(S.get("https://example.com", "test", 0))
+        for code, body in ((403, b"<html>blocked</html>"), (429, b"")):                               # 真正被拒絕：馬上停止，不會重試
+            with mock.patch("urllib.request.urlopen", side_effect=reply(code, body, True)) as m, self.assertRaises(SystemExit):
+                S.get("https://example.com", "test", 0)
+            self.assertEqual(m.call_count, 1)
+
+    def test_short_files(self):
+        with tempfile.TemporaryDirectory() as out:
+            rows = "".join(f"20090803|Z{k}|1|2|Q\n" for k in range(1100)); path = f"{out}/a.txt.gz"
+            with gzip.open(path, "wt") as f:                                                         # 2009 年每行五欄、2011 年起六欄，三份檔案接在一起
+                f.write("Date|Symbol|ShortVolume|TotalVolume|Market\n" + rows + "20090803|AAPL|10|40|Q\n1101\nDate|Symbol|ShortVolume|ShortExemptVolume|TotalVolume|Market\n20090803|AAPL|5|1|20|N\n1\n")
+            r = S._short_day((path, "2009-08-03", ["AAPL", "MSFT", ""])); self.assertEqual(r[:, 0].tolist(), [15., 60.]); self.assertTrue(np.isnan(r[:, 1:]).all())
+
+    def panel(self, out, S0):
+        p = T.Panel.__new__(T.Panel); p.days = pd.bdate_range("2018-04-02", periods=200).strftime("%Y-%m-%d").to_numpy().astype(str); p.T, p.first, p.out, n = 200, 0, out, S0.shape[2]; p.t, p.i = np.repeat(np.arange(200), n), np.tile(np.arange(n), 200); p.full = p.k = np.ones(200 * n, bool); np.save(f"{out}/short.npy", S0); return p
+
+    def test_old_and_new_short_data_never_mix(self):
+        rng = np.random.default_rng(4); V = rng.uniform(1e5, 1e6, (200, 60)); A = np.stack([V * rng.uniform(.2, .8, V.shape), V]).astype(np.float32); k = None
+        with tempfile.TemporaryDirectory() as out:
+            p = self.panel(out, A); k = int(np.searchsorted(p.days, "2018-08-01")); old, new = [T.shorting(p, *s)["沽空比例（20 日）"].reshape(200, 60) for s in (("2009-08-03", "2018-08-01"), ("2018-08-01", "2027-01-01"))]
+            self.assertTrue(np.isfinite(old[14:k]).all() and np.isnan(old[k:]).all() and np.isnan(new[:k + 14]).all() and np.isfinite(new[k + 14:]).all()); self.assertAlmostEqual(old[40, 7], -A[0, 21:41, 7].sum(dtype=float) / A[1, 21:41, 7].sum(dtype=float), places=6)
+            X2 = A.copy(); X2[0, k:] *= .5; p = self.panel(out, X2); np.testing.assert_array_equal(T.shorting(p, "2009-08-03", "2018-08-01")["沽空比例（20 日）"].reshape(200, 60), old)
+            X2 = A.copy(); X2[0, :k] *= .5; p = self.panel(out, X2); np.testing.assert_array_equal(T.shorting(p, "2018-08-01", "2027-01-01")["沽空比例（20 日）"].reshape(200, 60), new)
+
+    def test_best_fifth_against_average(self):
+        with tempfile.TemporaryDirectory() as out:
+            p = self.panel(out, np.zeros((2, 200, 100), np.float32)); v = np.tile(np.arange(100.), 200); p.y = {20: v / 1000}; d = p.gap(v); self.assertAlmostEqual(d[5], .0895 - .0495, places=9); self.assertTrue(np.isnan(d[-22:]).all())
+
+    def test_verdict(self):
+        r = lambda a, b, t: T.verdict({"a": dict(extra=a), "b": dict(extra=b), "c": dict(t=t)}); self.assertEqual([r(1, 1, 3.1), r(1, 1, 2.5), r(1, 1, 1.9), r(-1, 1, 4)], ["有證據", "有跡象，未夠證據", "未證明有用", "未證明有用"])
 
 
 if __name__ == "__main__":

@@ -1,18 +1,19 @@
 """測試公司財報及沽空量能否幫助選股。規則、方向及判斷標準見 WIN_RATE.md「公司財報及沽空量測試」，在計算之前已經寫下。
 
-用法：python win_filings_test.py --data win_data 的輸出 --out win_filings 的輸出 --part-of main,short,old,ai [--price-ai 只用股價的預測 --filings-ai 加入財報的預測]
-      main 財報及沽空逐項測試；short 沽空結果的事後分析；old 沽空舊數據驗證；ai 加入財報的 AI。可以分開同時執行。
+用法：python win_filings_test.py --data win_data 的輸出 --out win_filings 的輸出 --part-of main,short,old,more,ai [--price-ai 只用股價的預測 --filings-ai 加入財報的預測]
+      main 財報及沽空逐項測試；short 沽空結果的事後分析；old 沽空舊數據驗證；more 短倉及快將公布業績；ai 加入財報的 AI。可以分開同時執行。
       python win_filings_test.py --data 同上 --out 同上 --train 資料夾 [--part 0/2]          訓練「股價加財報」的 AI，每年一次，2016 至 2026
 """
 import argparse, fcntl, gzip, json, os, time, warnings
 import numpy as np, pandas as pd
 import win_exam as X, win_model as M, win_rate as R
-from win_filings import FEATURES, NAMES, START, companies
+from win_filings import FEATURES, NAMES, START, announced, companies, num
 from win_news import newey
 
 HERE = os.path.dirname(os.path.abspath(__file__)); LAST = 2026
 MAIN = {"2011 至 2020": ("2011-01-01", "2021-01-01"), "2021 至 2026": ("2021-01-01", "2027-01-01"), "全期": ("2011-01-01", "2027-01-01")}
 SHORT = {"2018-08 至 2020": ("2018-08-01", "2021-01-01"), "2021 至 2026": ("2021-01-01", "2027-01-01"), "全期": ("2018-08-01", "2027-01-01")}
+INTEREST = {"2021-07 至 2023": ("2021-07-01", "2024-01-01"), "2024 至 2026": ("2024-01-01", "2027-01-01"), "全期": ("2021-07-01", "2027-01-01")}
 OLD = {"2009-09 至 2018-07": ("2009-09-01", "2018-08-01")}
 AI = {"2016 至 2020": ("2016-01-01", "2021-01-01"), "2021 至 2026": ("2021-01-01", "2027-01-01")}
 
@@ -41,6 +42,30 @@ class Panel:
         for n, (a, b) in spans.items():
             k = (self.days >= a) & (self.days < b); m, tv = newey(d[k], h); r[n] = dict(extra=float(m), t=float(tv), win=float(np.nanmean(w[k])), days=int(np.isfinite(d[k]).sum()))
         return r
+
+
+def upcoming(p):
+    """預計之後第 2 至第 20 個交易日會公布業績的股票：用去年同一季的公布日加 52 星期。已經提早公布的不計。"""
+    dates = np.array([num(str(d)) for d in p.days]); A = np.zeros((p.T, len(p.names)), bool); at = {str(n): i for i, n in enumerate(p.names)}
+    for n, ids in companies().items():
+        real = announced(ids, p.out, dates)
+        for k in real:
+            e = int(np.searchsorted(dates, dates[k] + 364)); e = e if e < p.T else k + 252; a, b = max(e - 20, 0), min(e - 1, p.T); A[a:b, at[n]] = True
+            for q in real:
+                if e - 30 <= q < b:                                                                     # 真正公布之後（當日收市已知）就不再算
+                    A[max(a, q):b, at[n]] = False
+    return A
+
+
+def group(p, A, spans, h=20):
+    """每日：A 之中的股票，減去當日全部成分股平均。只計人數為 5 隻至一半成分股的日子。"""
+    y = p.y[h]; ok = p.full & np.isfinite(y) & (p.t < p.T - h - 2); t, m = p.t[ok], A[p.t[ok], p.i[ok]]; out = {}
+    for name, v in (("extra", y[ok]), ("win", (y[ok] > 0).astype(float))):
+        s = lambda k: np.bincount(t[k], v[k], p.T); n, c = np.bincount(t, minlength=p.T), np.bincount(t[m], minlength=p.T); out[name] = np.where((c > 4) & (c <= n / 2), s(m) / np.maximum(c, 1) - s(np.ones(len(t), bool)) / np.maximum(n, 1), np.nan)
+    r = {}
+    for n, (a, b) in spans.items():
+        k = (p.days >= a) & (p.days < b); mean, tv = newey(out["extra"][k], h); r[n] = dict(extra=float(mean), t=float(tv), win=float(np.nanmean(out["win"][k])), days=int(np.isfinite(out["extra"][k]).sum()))
+    return r
 
 
 def verdict(r):
@@ -145,5 +170,8 @@ if __name__ == "__main__":
         if part in parts:
             S = shorting(p, *(SHORT["全期"] if part == "short" else ("2009-08-03", OLD["2009-09 至 2018-07"][1]))); v = S["沽空比例（20 日）"]; c = three(p, v); few = {k: spans[k] for k in list(spans)[:2]}; r = dict(single={n: p.spans(x, spans) for n, x in S.items()}, combo=p.spans(c, spans | ({"2011-01 至 2018-07": ("2011-01-01", "2018-08-01")} if part == "old" else {})), **explain(p, v, spans), small=small(p, {"沽空比例低": v, "三項組合": c}, few, ("較平穩的一半", "全部成分股"), WAYS))
             [line(n, x) for n, x in (r["single"] | {"三項組合": r["combo"], "同行業比較": r["same_industry"]}).items()]; show("", r["small"]); print({k: r[k] for k in ("fifths", "years", "holds", "controlled")}); merge({part: r})
+    if "more" in parts:
+        I = np.load(f"{p.out}/interest.npy")[:, p.first:]; V = {"短倉佔公司股數": -p.flat(I[0]), "短倉相當於多少日成交量": -p.flat(I[1])}; r = dict(single={n: p.spans(v, INTEREST) for n, v in V.items()}, small=small(p, V, {k: INTEREST[k] for k in list(INTEREST)[:2]}, ("較平穩的一半", "全部成分股"), WAYS)); r["fifths"] = {n: [float(np.nanmean(p.gap(v, 20, 1 - (k + 1) / 5, 1 - k / 5)[p.days >= "2021-07-01"])) for k in range(5)] for n, v in V.items()}; A = upcoming(p); r["single"]["快將公布業績"] = group(p, A, MAIN)
+        [line(n, x, verdict(x)) for n, x in r["single"].items()]; show("", r["small"]); print(r["fifths"]); merge({"more": r})
     if "ai" in parts:
         r = compare(p, a.price_ai, a.filings_ai); [(print(n, x["link"]), show(n, x["small"])) for n, x in r.items() if "link" in x]; print("名次相關的分別", r["名次相關的分別"]); merge({"ai": r})

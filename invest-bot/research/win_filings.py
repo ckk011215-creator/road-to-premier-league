@@ -2,8 +2,9 @@
 
 用法：python win_filings.py fetch  --out 資料夾 --agent "程式名稱及聯絡方法"                    從 data.sec.gov 下載財報
       python win_filings.py shorts --out 同上 --agent 同上 --data win_data 的輸出              從 cdn.finra.org 下載每日沽空量
+      python win_filings.py interest --out 同上 --agent 同上 --data 同上                       從 cdn.finra.org 下載每半月短倉
       python win_rawprice.py --data 同上 --out 同上                                            反推當日真實股價，用來計市值
-      python win_filings.py build  --data 同上 --out 同上                                      整理成每日可用的資料：filings.npy、short.npy
+      python win_filings.py build  --data 同上 --out 同上                                      整理成每日可用的資料：filings.npy、value.npy（市值）、short.npy、interest.npy
       python win_filings_test.py   --data 同上 --out 同上                                      測試並寫入結果檔
 證監會要求自動程式在名稱寫明聯絡方法，並限制每秒最多 10 次請求；這裏每秒最多 5 次。
 
@@ -30,7 +31,8 @@ def get(url, agent, pause=.2):
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": agent, "Accept-Encoding": "gzip"}), timeout=60) as r:
                 b = r.read(); return gzip.decompress(b) if r.headers.get("Content-Encoding") == "gzip" else b
         except urllib.error.HTTPError as e:
-            if e.code == 404 or e.code == 403 and b"<Code>AccessDenied</Code>" in e.read(2000):          # 後者是檔案儲存系統對「沒有這個檔案」的標準回應
+            b = e.read(); b = gzip.decompress(b) if e.headers.get("Content-Encoding") == "gzip" else b
+            if e.code == 404 or e.code == 403 and b"<Code>AccessDenied</Code>" in b:                      # 後者是檔案儲存系統對「沒有這個檔案」的標準回應
                 return None
             if e.code in (403, 429):
                 raise SystemExit(f"網站拒絕請求（{e.code}），停止下載")
@@ -102,6 +104,25 @@ def shorts(path, out, agent, workers=4):
                 raise SystemExit("連續多日沒有檔案，停止下載")
             if n % 200 == 0 or n == len(days):
                 print(f"{n}/{len(days)} 日", flush=True)
+
+
+def settlements(days):
+    """短倉結算日：每月 15 日（或之前最近的交易日）及每月最後一個交易日。"""
+    m = pd.Series(list(days), index=[d[:7] for d in days]); half = m[[d[8:] <= "15" for d in days]].groupby(level=0).last(); half = half if m.iloc[-1][8:] >= "15" else half[half.index < m.index[-1]]
+    return sorted(set(half) | set(m.groupby(level=0).last().iloc[:-1]))                           # 最後一個月未過完，不計月底；未到 15 日，不計月中
+
+
+def interest(path, out, agent):
+    """每半月公布一次的短倉：每隻股票有多少股已沽空而未買回。2021 年 6 月起才包括交易所上市的股票。"""
+    os.makedirs(f"{out}/interest", exist_ok=True); days, n = [str(d) for d in np.load(f"{path}/base.npz")["days"] if d >= "2021-05-20"], 0
+    for d in settlements(days):
+        p = f"{out}/interest/{d}.txt.gz"
+        if not os.path.exists(p):
+            b = get(f"https://cdn.finra.org/equity/otcmarket/biweekly/shrt{d.replace('-', '')}.csv", agent)
+            if b:
+                save(p, b)
+        n += os.path.exists(p)
+    print(f"{n} 份短倉報告")
 
 
 # ---------------------------------------------------------------- 讀取財報
@@ -267,13 +288,13 @@ def announced(ids, out, days):
 
 
 def daily(i, name, ids, out, z, multiple, events):
-    """一隻股票的 15 項資料，每日一格。"""
-    days = np.array([num(str(d)) for d in z["days"]]); T = len(days); X = np.full((len(NAMES), T), np.nan, np.float32); put = lambda n, a, b, v: X[NAMES.index(n)].__setitem__(slice(a, b), v); hit = [k for k in announced(ids, out, days) if 2 <= k <= z["last"][i]]
+    """一隻股票的 15 項資料及市值，每日一格。"""
+    days = np.array([num(str(d)) for d in z["days"]]); T = len(days); X, size = np.full((len(NAMES), T), np.nan, np.float32), np.full(T, np.nan, np.float32); put = lambda n, a, b, v: X[NAMES.index(n)].__setitem__(slice(a, b), v); hit = [k for k in announced(ids, out, days) if 2 <= k <= z["last"][i]]
     for n, k in enumerate(hit):
         move = z["AC"][k] / z["AC"][k - 2] - 1; g = z["member"][k] & np.isfinite(move); put("業績公布反應", k, min(k + KEEP_EVENT, hit[n + 1] if n + 1 < len(hit) else T), move[i] - move[g].mean())
     docs = documents(ids, out)
     if not docs:
-        return X, {}
+        return X, size, {}
     raw = z["PX"][:, i] * multiple; price = lambda d: raw[min(int(np.searchsorted(days, d)), T - 1)]; docs = units(docs, price); kinds, per = splits(docs, events); rows = reports(docs, per); unit = 1500. if name == "BRK-B" else 1.                       # 巴郡的股數以 A 股計，1 股 A 股等於 1,500 股 B 股
     for d, r, split in kinds:
         if split:
@@ -299,11 +320,11 @@ def daily(i, name, ids, out, z, multiple, events):
             if old:
                 k = int(np.searchsorted(days, old[-1][0])); r["shares"] = old[-1][1] / raw[k] / unit if k <= z["last"][i] and raw[k] > 0 else np.nan
         if r["shares"] > 0 and b > a:
-            cap = raw[a:b] * r["shares"] * unit; cap = np.where(cap > 1e6, cap, np.nan); flow = [r[k + "_year"] for k in ("dividend", "buyback", "issue", "option")]; pay = np.nansum(flow[:2]) - np.nansum(flow[2:]) if np.isfinite(flow + [r["fin_year"]]).any() else np.nan
+            cap = raw[a:b] * r["shares"] * unit; cap = size[a:b] = np.where(cap > 1e6, cap, np.nan); flow = [r[k + "_year"] for k in ("dividend", "buyback", "issue", "option")]; pay = np.nansum(flow[:2]) - np.nansum(flow[2:]) if np.isfinite(flow + [r["fin_year"]]).any() else np.nan
             put("營業額／市值", a, b, r["rev_year"] / cap); put("股東權益／市值", a, b, r["equity"] / cap); put("淨派發率", a, b, pay / cap)
             if not bank:
                 put("經營現金流／市值", a, b, r["cfo_year"] / cap)
-    return X, dict(bank=bank, reports=len(rows), splits=[(date.fromordinal(d).isoformat(), round(r, 4), s) for d, r, s in kinds], ratio=ratio)
+    return X, size, dict(bank=bank, reports=len(rows), splits=[(date.fromordinal(d).isoformat(), round(r, 4), s) for d, r, s in kinds], ratio=ratio)
 
 
 def _part(job):
@@ -312,12 +333,12 @@ def _part(job):
 
 
 def build(data, out, workers=3):
-    names = list(companies()); f = np.load(f"{data}/base.npz"); first = int(np.searchsorted(f["days"], START)); X = np.full((len(NAMES), len(f["days"]) - first, len(f["names"])), np.nan, np.float32); info = {}
+    names = list(companies()); f = np.load(f"{data}/base.npz"); first = int(np.searchsorted(f["days"], START)); X = np.full((len(NAMES), len(f["days"]) - first, len(f["names"])), np.nan, np.float32); V, info = np.full(X.shape[1:], np.nan, np.float32), {}
     with ProcessPoolExecutor(workers) as pool:
         for part in pool.map(_part, [(data, out, names[k::workers]) for k in range(workers)]):
-            for i, n, x, r in part:
-                X[:, :, i] = x[:, first:]; info[n] = r
-    np.save(f"{out}/filings.npy", X); json.dump(info, open(f"{out}/filings_info.json", "w"), ensure_ascii=False); return X, info
+            for i, n, x, v, r in part:
+                X[:, :, i] = x[:, first:]; V[:, i] = v[first:]; info[n] = r
+    np.save(f"{out}/filings.npy", X); np.save(f"{out}/value.npy", V); json.dump(info, open(f"{out}/filings_info.json", "w"), ensure_ascii=False); return X, info
 
 
 # ---------------------------------------------------------------- 沽空量
@@ -330,7 +351,8 @@ LOOSE = {"LIN", "MRSH", "FISV", "BNY", "ECHO", "VMRK", "SKYD"}                  
 
 
 def symbols(name, day, table={k: [tuple(x.split(":")) for x in v.split(",")] for k, v in (r.split("=") for r in RENAMED.split())}):
-    old = table.get(name, []); return [s for d, s in old if day <= d][:1] + [name if name in ("BRK-B", "BF-B") else name.split("-")[0]] + [s for _, s in old if name in LOOSE]
+    """當日應該用的代號。有明確改名日期的只用當時的代號，因為新代號可能曾屬於另一間公司。"""
+    old, new = table.get(name, []), name.split("-")[0]; return ([s for d, s in old if day <= d][:1] or [new]) + ([new] + [s for _, s in old] if name in LOOSE else [])
 
 
 def _short_day(job):
@@ -356,11 +378,30 @@ def short_table(data, out, workers=3):
     np.save(f"{out}/short.npy", A); return A
 
 
+DELAY = 10                                             # 官方在結算日之後約 7 至 8 個交易日公布，保守地由第 10 個交易日才使用
+
+
+def interest_table(data, out):
+    """每日已公布的短倉：佔公司股數的比例、相當於多少日成交量。全部在結算日計算，所以不受之後拆股影響。"""
+    f = np.load(f"{data}/base.npz"); days, names = [str(d) for d in f["days"]], [str(n) for n in f["names"]]; at, first = {d: k for k, d in enumerate(days)}, days.index(next(d for d in days if d >= START)); raw = f["PX"].astype(float) * np.load(f"{out}/multiple.npy"); traded, V = f["DV"] / raw, np.load(f"{out}/value.npy"); A = np.full((2, len(days), len(names)), np.nan, np.float32); S = sorted(x[:10] for x in os.listdir(f"{out}/interest"))
+    for n, d in enumerate(S):
+        v, k = {}, at[d]
+        for line in gzip.open(f"{out}/interest/{d}.txt.gz", "rt", encoding="utf-8", errors="replace"):
+            q = line.rstrip("\n").split("|")
+            if len(q) >= 14 and q[5].isdigit():
+                v[q[1]] = float(q[5])
+        short = np.array([next((v[s] for s in symbols(x, d) if s in v), np.nan) for x in names]); a, b = k + DELAY, at[S[n + 1]] + DELAY if n + 1 < len(S) else k + DELAY + 25
+        A[0, a:b], A[1, a:b] = short * raw[k] / V[k - first], short / np.nanmean(traded[k - 19:k + 1], 0)
+    np.save(f"{out}/interest.npy", A); return A
+
+
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["fetch", "shorts", "build"]); ap.add_argument("--data"); ap.add_argument("--out", required=True); ap.add_argument("--agent"); a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["fetch", "shorts", "interest", "build"]); ap.add_argument("--data"); ap.add_argument("--out", required=True); ap.add_argument("--agent"); a = ap.parse_args()
     if a.stage == "fetch":
         fetch(a.out, a.agent)
     elif a.stage == "shorts":
         shorts(a.data, a.out, a.agent)
+    elif a.stage == "interest":
+        interest(a.data, a.out, a.agent)
     else:
-        X, info = build(a.data, a.out); short_table(a.data, a.out); r = np.array([v["ratio"] for v in info.values() if np.isfinite(v.get("ratio", np.nan))]); print(f"{sum(bool(v) for v in info.values())} 隻股票有財報；公眾持股市值 ÷ 計算市值：中位數 {np.median(r):.3f}，八成在 {np.quantile(r, .1):.2f} 至 {np.quantile(r, .9):.2f}")
+        X, info = build(a.data, a.out); short_table(a.data, a.out); interest_table(a.data, a.out); r = np.array([v["ratio"] for v in info.values() if np.isfinite(v.get("ratio", np.nan))]); print(f"{sum(bool(v) for v in info.values())} 隻股票有財報；公眾持股市值 ÷ 計算市值：中位數 {np.median(r):.3f}，八成在 {np.quantile(r, .1):.2f} 至 {np.quantile(r, .9):.2f}")
