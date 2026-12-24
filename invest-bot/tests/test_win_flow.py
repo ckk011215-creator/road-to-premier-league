@@ -6,7 +6,7 @@ sys.path[:0] = [os.path.dirname(os.path.abspath(__file__))]
 import test_win_next as base
 if base.D is not None:
     import numpy as np, pandas as pd
-    import win_calm as K, win_contests as P, win_data as D, win_flow as F, win_goal as G, win_model as M, win_short as H, win_stop as X
+    import win_calm as K, win_contests as P, win_data as D, win_flow as F, win_goal as G, win_model as M, win_second as Z, win_short as H, win_stop as X
     from test_win_rate import cut, world
 
 
@@ -97,6 +97,33 @@ class Stop(base.Goal):
         f = lambda r, w=.8, g=.9: dict(ratio=r, net_win=w, good_year=g); a, b, c = X.DOWN; old = {X.ONCE: f(9), a: f(.5), b: f(.6), c: f(.4)}; d = lambda x: {X.ONCE: dict(drawdown=-.3), b: dict(drawdown=x)}; go = lambda x, p=-.3099, q=-.3099: X.cheaper(old, {X.ONCE: f(.4), b: x}, [d(p), d(q)]); good = f(.41, .81, .8901); self.assertEqual(go(good)["chosen"], b); self.assertIn("有改善", go(good)["result"])
         for bad in (go(f(.4, .81)), go(f(.41, .8)), go(f(.41, .81, .8899)), go(good, -.3101), go(good, -.3, -.3101)):
             self.assertIn("保留", bad["result"])
+
+
+@unittest.skipIf(base.D is None, "未安裝研究用套件")
+class Second(base.Sample):
+    """第七十二輪。"""
+    def test_lowest_daily_and_split_by_hand(self):
+        s = np.array([[3., 1, 2, 5], [1, np.nan, 2, 3], [1, 2, np.nan, np.nan]]); can = np.ones((3, 4), bool); can[0, 1] = False; np.testing.assert_array_equal(Z.lowest(s, can, 2), [[True, False, True, False], [True, False, True, False], [True, True, False, False]]); self.assertFalse(Z.lowest(s, can, 3)[2].any())
+        y = np.array([[.1, 0, -.1, .3], [.2, .1, .1, np.nan], [np.nan] * 4]); w, a = Z.daily(y, np.array([[True, False, True, False], [True, False, False, True], [True] * 4])); np.testing.assert_allclose(w, [.5, 1, np.nan]); np.testing.assert_allclose(a, [0, .2, np.nan])
+
+    def test_bar_uses_only_earlier_days(self):
+        c = np.random.default_rng(0).random((60, 5)); two = np.zeros(c.shape, bool); two[:, :2] = True; r = Z.bar(c, two, 20); self.assertTrue(np.isnan(r[:10]).all()); self.assertAlmostEqual(r[30], np.median(c[10:30, :2])); c[30:] = 9; self.assertAlmostEqual(Z.bar(c, two, 20)[30], r[30])
+
+    def test_learning_never_sees_the_future(self):
+        """答案由一項資料決定：學得到。改動預測年份及之後的答案，估計不變。"""
+        old = M.ROUNDS, dict(M.PARAMS), M.YEARS; M.ROUNDS = 40; M.PARAMS.update(min_data_in_leaf=50)
+        try:
+            q = np.random.default_rng(0); year = np.repeat(np.arange(2010, 2014), 250); t = np.repeat(np.arange(1000), 20); X = q.random((len(t), 4)).astype(np.float32); y = np.where(X[:, 2] > .5, .05, -.05) + q.normal(0, .02, len(t)); a = Z.learn(X, t, y, year, 20, 1, [2013]); z = year[t] == 2013; self.assertTrue(np.isnan(a[~z]).all()); self.assertGreater(np.corrcoef(a[z], X[z, 2] > .5)[0, 1], .9); y2 = y.copy(); y2[t >= 750 - 21] = -y2[t >= 750 - 21]; np.testing.assert_array_equal(a[z], Z.learn(X, t, y2, year, 20, 1, [2013])[z])
+        finally:
+            M.ROUNDS, M.YEARS = old[0], old[2]; M.PARAMS.update(old[1])
+
+    def test_outcome_matches_the_registered_ways(self):
+        p = self.pool(); can = p.group(20, p.can).can; y = Z.outcome(p.b, can, 20); t, i = np.nonzero(can); np.testing.assert_allclose(y[t, i], base.E.touch(p.b, t, i, .04, 20)[0] - .001); self.assertTrue(np.isnan(y[~can]).all()); y = Z.outcome(p.b, can, 60); d, j = t[5], i[5]; np.testing.assert_allclose(y[d, j], D.forward(p.b, 60).astype(float)[d, j] - .001)
+
+    def test_rules_match_the_registration(self):
+        a, b = Z.WAYS; f = lambda w, n=.01: {F.EARLY: dict(net_win=w[0], net=0), F.NEW: dict(net_win=w[1], net=n)}; g = lambda t: {F.NEW: dict(t=t)}; make = lambda x, t=2.5: {a: {Z.NOW: f((.5, .5)), "挑選": x, "過濾": f((.52, .9)), "差距": g(t)}, b: {Z.NOW: f((.6, .6)), "挑選": f((.61, .9)), "過濾": f((.6, .9)), "差距": g(9)}}; good = f((.53, .51), .011); r = Z.judge(make(good)); self.assertEqual(r["chosen"], f"{a}；挑選"); self.assertIn("有改善", r["result"])
+        for bad in (make(good, 2.49), make(f((.53, .5), .011)), make(f((.53, .51), .01))):
+            self.assertIn("保留", Z.judge(bad)["result"])
 
 
 @unittest.skipIf(base.D is None, "未安裝研究用套件")
