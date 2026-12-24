@@ -6,6 +6,7 @@
       python win_basket.py cover  …                                                 第五十一輪：三十年的保險，只作描述
       python win_basket.py ways   … --span old 或 new                                第五十二輪：一次過買還是分開買，行業上限
       python win_basket.py goal   … --span old 或 new                                第五十三輪：整籃止賺
+      python win_basket.py daily  …                                                 第五十三輪：每個交易日都當作買入日，以及一年後的判斷有多可靠
 結果寫入 results/win_rate_basket.json。
 """
 import argparse, fcntl, json, os, warnings
@@ -183,9 +184,9 @@ def bundled(old, new):
 
 
 if __name__ == "__main__":
-    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["fix", "path", "crash", "cover", "ways", "goal"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--span", choices=list(S.CRASH), default="old"); a = ap.parse_args(); q = lambda x: {k: q(v) for k, v in x.items()} if isinstance(x, dict) else round(x, 4)
-    if a.stage in ("fix", "cover"):
-        x = fix(a.data, a.out) if a.stage == "fix" else cover(a.data); merge({a.stage: x})
+    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["fix", "path", "crash", "cover", "ways", "goal", "daily"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--span", choices=list(S.CRASH), default="old"); a = ap.parse_args(); q = lambda x: {k: q(v) for k, v in x.items()} if isinstance(x, dict) else round(x, 4)
+    if a.stage in ("fix", "cover", "daily"):
+        whole_pool = lambda: N.Pool(a.data, a.out, fix=whole); x = fix(a.data, a.out) if a.stage == "fix" else cover(a.data) if a.stage == "cover" else (lambda p: daily(p) | dict(trust=trust(p)))(whole_pool()); merge({a.stage: x})
     else:
         x = S.crash(a.data, a.span, fair=fair(a.data)) if a.stage == "crash" else dict(path=path, ways=ways, goal=goal)[a.stage](a.data, a.out, a.span); r = merge({f"{a.stage}_{a.span}": x})
         for stage, rules in (("ways", (("simple", simplest), ("cap", capped))), ("goal", (("goal", bundled),))):
