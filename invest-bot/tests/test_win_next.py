@@ -8,12 +8,14 @@ if D is not None:
     import numpy as np
     import pandas as pd
     import win_filings as F
+    import win_fresh as V
     import win_next as X
+    import win_rate as R
     import win_short as K
 
 
-@unittest.skipIf(D is None, "未安裝研究用套件")
-class Next(unittest.TestCase):
+class Sample(unittest.TestCase):
+    """共用的隨機市況。"""
     @classmethod
     def setUpClass(cls):
         cls.b = D.prepare(world(760, 240, 21)); rng = np.random.default_rng(3); cls.S = np.stack([rng.uniform(1, 5, cls.b.full.shape), np.full(cls.b.full.shape, 10.)])
@@ -26,6 +28,10 @@ class Next(unittest.TestCase):
     def spans(self):
         two = {X.OLD: ("2011-02-01", "2011-10-01"), X.NEW: ("2011-10-01", "2013-01-01")}; return mock.patch.object(X, "TWO", two)
 
+
+@unittest.skipIf(D is None, "未安裝研究用套件")
+class Next(Sample):
+    """第十二至十六輪。"""
     def test_same_pool_as_current_version(self):
         """可以選的公司、評分及收費與現有版本相同，只在當日已知的資料之內。"""
         p = self.pool(); b = self.b; vol = D.roll(b.R, 60).std().to_numpy(); q = pd.DataFrame(np.where(b.full, vol, np.nan)).rank(axis=1, pct=True).to_numpy(); s = K.ratio(self.S)
@@ -90,6 +96,43 @@ class Next(unittest.TestCase):
         r = X.steadiest({"20 日": v(2, .1, .6, .03), "40 日": v(3, .2, .61, .031), "60 日": v(2.5, .9, .9, .9)}); self.assertEqual((r["chosen"], r["result"]), ("40 日", "有改善，值得用新數據驗證")); r = X.steadiest({"20 日": v(2, .1, .6, .03), "40 日": v(3, .2, .59, .031)}); self.assertEqual(r["result"], "保留現有做法"); self.assertEqual(X.steadiest({"20 日": v(4, .1, .6, .03), "40 日": v(3, .2, .7, .04)})["result"], "保留現有做法")
         q = lambda w, d, w2, d2: {X.OLD: dict(net_win=w, per_day=d), X.NEW: dict(net_win=w2, per_day=d2)}; base = {X.NOW: q(.7, 5, .62, 4)}; names = list(X.KEEP); r = X.quickest(base | {names[0]: q(.66, 9, .7, 9), names[1]: q(.68, 6, .60, 4), names[2]: q(.69, 5.5, .62, 5)}); self.assertEqual(r["chosen"], names[1]); self.assertEqual(r["result"], "有改善，值得用新數據驗證"); self.assertEqual(X.quickest(base | {n: q(.6, 9, .7, 9) for n in names})["result"], "保留現有做法"); self.assertEqual(X.quickest(base | {n: q(.69, 6, .58, 5) for n in names})["result"], "保留現有做法")
         a, b = X.NOTICES; g = lambda t, u: {"持有 20 日": {a: f(.1, t), b: f(.1, u)}}; r = X.found({"甲": g(2.6, 2.1), "乙": g(-3, 2.5), "丙": g(-2.5, -2), "丁": g(2.4, 5), "戊": {"持有 20 日": {a: None, b: f(.1, 9)}}, "己": g(3, 1.9)}); self.assertEqual(r["chosen"], ["甲", "乙", "丙", "己"]); self.assertEqual(r["passed"], ["甲", "丙"])
+
+
+@unittest.skipIf(D is None, "未安裝研究用套件")
+class Fresh(Sample):
+    """第十七至十九輪。"""
+    def test_dividend_days_come_from_the_two_price_series(self):
+        """除息日：實際股價跌了股息，已調整的股價沒有跌。拆股及沒有派息的日子不計。"""
+        T = 600; px = np.full((T, 3), 100.); ac = np.full((T, 3), 100.); pay = [60, 123, 186, 249, 312, 375, 438]
+        for d in pay:
+            px[d:, 0] *= .99                                                                                          # 派 1%
+        px[200:, 1] /= 2                                                                                              # 二拆一：不是派息
+        ex = V.paid(type("B", (), dict(AC=ac.astype(np.float32), PX=px.astype(np.float32)))); self.assertEqual(list(np.flatnonzero(ex[:, 0])), pay); self.assertFalse(ex[:, 1:].any())
+        soon, pays = V.upcoming(ex)
+        for t in range(T):
+            back = [d for d in pay if d <= t]; year = any(t - 251 <= d <= t - 232 for d in pay) and t >= 252 or any(max(t - 251, 0) <= d <= t - 232 for d in pay); self.assertEqual(pays[t, 0], any(d > t - 100 for d in back)); self.assertEqual(soon[t, 0], bool(year and pays[t, 0] and not any(d > t - 40 for d in back)), t)
+        self.assertTrue(soon[311, 0]); self.assertTrue(soon[292, 0]); self.assertFalse(soon[291, 0]); self.assertFalse(soon[312, 0])                                      # 312 日除息：之前 20 日（292 至 311 日收市）應該已經預計到
+        cutoff = 400; part = V.upcoming(ex[:cutoff]); np.testing.assert_array_equal(part[0], soon[:cutoff]); np.testing.assert_array_equal(part[1], pays[:cutoff])
+
+    def test_versus_is_the_difference_of_daily_means(self):
+        rng = np.random.default_rng(2); y = rng.normal(0, .05, (80, 60)); a = rng.random(y.shape) < .3; days = np.arange(80).astype(str); d, w = V.versus(y, a, ~a, days, 20); self.assertAlmostEqual(d[10], y[10][a[10]].mean() - y[10][~a[10]].mean()); self.assertAlmostEqual(w[10], (y[10][a[10]] > 0).mean() - (y[10][~a[10]] > 0).mean()); self.assertTrue(np.isnan(d[58:]).all())
+
+    def test_outside_share_uses_real_shares_and_real_prices(self):
+        b = self.b; rng = np.random.default_rng(8); times = np.full(b.full.shape, 2.); vol = np.nan_to_num(b.DV) / (b.PX * 2); S = np.stack([vol * .1, vol * rng.uniform(.2, .4, b.full.shape)]); x = V.outside_share(b, S, times); t, i = 500, 7; m = lambda k, n: np.nansum((S[k] * b.PX * 2)[t - n + 1:t + 1, i]) / np.nansum(b.DV[t - n + 1:t + 1, i].astype(float))
+        self.assertAlmostEqual(x[V.ITEMS[0]][t, i], m(1, 20), places=5); self.assertAlmostEqual(x[V.ITEMS[1]][t, i], m(1, 5) / m(1, 60), places=5); self.assertAlmostEqual(x[V.ITEMS[2]][t, i], .1, places=5); self.assertTrue(np.isnan(V.outside_share(b, S * 10, times)[V.ITEMS[0]][t, i]))
+
+    def test_fear_gates_only_use_the_past(self):
+        rng = np.random.default_rng(4); vix, close = 20 + np.cumsum(rng.normal(0, .3, 900)), 100 * np.cumprod(1 + rng.normal(0, .01, 900)); g, known = V.alarm(vix, close); h, k = V.alarm(vix[:700], close[:700]); self.assertFalse(known[:249].any()); self.assertTrue(known[300:].all())
+        for n in g:
+            np.testing.assert_array_equal(h[n], g[n][:700])
+        t = 650; self.assertEqual(g[V.FEAR][t], vix[t] > np.median(vix[t - 249:t + 1])); real = lambda d: np.std(close[d - 19:d + 1] / close[d - 20:d] - 1, ddof=1) ** 2 * 252; q = [(vix[d] / 100) ** 2 - real(d) for d in range(t - 249, t + 1)]; self.assertEqual(g[V.GAP][t], q[-1] > np.median(q))
+
+    def test_fresh_rules_and_fees(self):
+        f = lambda *t: {k: dict(extra=np.sign(x) * .01, t=x) for k, x in zip("甲乙", t)}; self.assertTrue(V.strong(f(2, 2.5))); self.assertFalse(V.strong(f(1.9, 4))); self.assertFalse(V.strong(f(3, -3)))
+        a = lambda w, n, q: dict(net_win=w, net=n, pool_net=q); g = lambda before, w, n, q, two: dict(before={V.FIRST: dict(net=before)}, after={V.WHOLE: a(w, n, q)} | dict(zip(X.TWO, (a(z, 0, 0) for z in two)))); base = g(0, .66, .034, .02, (.70, .62)); fine = g(2, .69, .04, .03, (.71, .64)); weak = g(1, .9, .9, .9, (.9, .9)); r = V.scared({"任何時候": base, V.GAP: fine, V.FEAR: weak}); self.assertEqual((r["chosen"], r["result"]), (V.GAP, "有改善，值得用新數據驗證"))
+        for bad in (g(2, .67, .04, .03, (.71, .64)), g(2, .69, .03, .03, (.71, .64)), g(2, .69, .04, .01, (.71, .64)), g(2, .69, .04, .03, (.71, .61))):
+            self.assertEqual(V.scared({"任何時候": base, V.GAP: bad, V.FEAR: weak})["result"], "保留現有做法")
+        c = [R.round_trip(2, *R.costs(x)["ibkr"]) for x in (160, 500, 1000)]; self.assertTrue(c[0] > c[1] > c[2]); self.assertAlmostEqual(c[0], X.COST)
 
 
 if __name__ == "__main__":
