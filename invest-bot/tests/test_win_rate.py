@@ -31,6 +31,7 @@ try:
     import forward_short as Z
     import win_blend as N
     import win_steady as Y
+    import win_names as W8
     import win_chance as Q
     import win_short as K
 except ImportError:
@@ -452,6 +453,22 @@ class Steady(unittest.TestCase):
     def test_choose(self):
         x = lambda win, down, year: dict(net_win=win, drawdown=down, yearly=year); old = {"原本": x(.6, -.3, .1), "分開日子": x(.595, -.25, .1), "不同行業": x(.58, -.1, .1), "兩樣都做": x(.6, -.28, .1)}; self.assertEqual(Y.choose(old)["chosen"], "分開日子")
         self.assertEqual(Y.choose(old, old)["result"], "採用"); new = dict(old, 分開日子=x(.6, -.35, .1)); self.assertEqual(Y.choose(old, new)["result"], "保留原本做法"); self.assertEqual(Y.choose(old, dict(old, 分開日子=x(.6, -.25, .05)))["result"], "保留原本做法")
+
+
+class Names(unittest.TestCase):
+    """第八輪：是不是只靠幾間公司。"""
+    @classmethod
+    def setUpClass(cls):
+        b = D.prepare(world(760, 90, 31)); rng = np.random.default_rng(32); s = rng.uniform(.2, .6, b.full.shape); s[:, 7] = .01; cls.b, cls.g = b, K.Group(b.days, b.full, D.forward(b, 20).astype(float), s, D.roll(b.R, 60).std().to_numpy(), K.moving(b.AC))
+
+    def test_most_chosen(self):
+        g = self.g; i, n, x = W8.chosen(g, 2, "2012-01-01"); days = np.flatnonzero((g.days >= "2012-01-01") & (g.can.sum(1) >= 2)); self.assertEqual(i[0], 7); self.assertEqual(n.sum(), 2 * len(days)); self.assertTrue((np.diff(n) <= 0).all()); self.assertAlmostEqual(x[0], sum(g.y[t, 7] - g.y[t, g.can[t]].mean() for t in days if g.can[t, 7]), places=6)
+
+    def test_halves(self):
+        """全部公司一齊計時，與之前的計法相同；每一半只包括自己的公司。"""
+        g = self.g; r, whole = W8.halves(g, "2012-01-01", "2013-01-01", 3); z = (g.days >= "2012-01-01") & (g.days < "2013-01-01"); self.assertAlmostEqual(whole, float(np.nanmean(g.gap()[z])), places=9); self.assertEqual(r.shape, (3, 2)); half = np.zeros(g.can.shape[1], bool); half[np.random.default_rng(1).permutation(g.can.shape[1])[:g.can.shape[1] // 2]] = True
+        for j, m in enumerate((half, ~half)):
+            self.assertAlmostEqual(r[0, j], float(np.nanmean(g.gap(within=m[None])[z])), places=9)
 
 
 class Chance(unittest.TestCase):
