@@ -22,6 +22,14 @@
     "ibkr",
     "free"
    ]
+  },
+  "basket": {
+   "sizes": [
+    10,
+    20
+   ],
+   "hold": 60,
+   "cost": "free"
   }
  },
  "check": {

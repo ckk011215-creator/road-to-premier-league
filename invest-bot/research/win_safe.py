@@ -1,10 +1,11 @@
-"""短線勝率研究，第四十四至四十八輪改進：穩守的做法，以及怎樣判斷真假。規則見 WIN_RATE.md「第四十四至四十八輪改進」。
+"""短線勝率研究，第四十四至四十九輪改進：穩守的做法，以及怎樣判斷真假。規則見 WIN_RATE.md「第四十四至四十八輪改進」及「第四十九輪改進」。
 
 用法：python win_safe.py wait  --data win_data 的輸出 --out win_filings 的輸出 --span old 或 new      第四十四輪：賣出之後，等到原定日子才再買
       python win_safe.py power …                                                             第四十五輪：虛擬交易滿一年，有幾大機會分得出真假，只作描述
       python win_safe.py crash … --span 2000、2008、old 或 new                                第四十六輪：大跌市，只作描述；old、new 用來檢查「隨便買」可否代替低沽空版
       python win_safe.py batch …                                                             第四十七輪：一次買多幾隻，當作一批計算
       python win_safe.py mix   … --span old 或 new                                           第四十八輪：穩守組合
+      python win_safe.py gauge …                                                             第四十九輪：哪一個數字最快分辨真假
 結果寫入 results/win_rate_entry.json。
 """
 import argparse, functools, warnings
@@ -80,6 +81,61 @@ def power(p, times=TIMES):
     return r
 
 
+# ---------------------------------------------------------------- 第四十九輪
+
+GAUGES = ("最低五分之一減全部，60 日（現有）", "最低五分之一減全部，20 日", "最低減最高五分之一，60 日", "最低減最高五分之一，20 日", "名次相關係數，60 日", "名次相關係數，20 日", "最低 20 隻減同一範圍，60 日")
+
+
+class Gauge(Daily):
+    """每個訊號日計七個數字。"""
+    def __init__(self, p):
+        super().__init__(p); take = lambda x: np.take_along_axis(x, self.at, 1); self.y2 = {60: self.y, 20: np.where(self.full, take(p.y[20]), np.nan)}; self.r2 = {h: self.order(y, self.full) for h, y in self.y2.items()}
+
+    @staticmethod
+    def order(x, has):
+        """每日的名次（0 至 n − 1），沒有資料的是 0。"""
+        o = np.argsort(np.where(has, x, np.inf), 1, kind="stable"); r = np.empty_like(o); np.put_along_axis(r, o, np.arange(x.shape[1])[None], 1); return np.where(has, r, 0).astype(float)
+
+    def values(self, firms=None):
+        s = self.p.short if firms is None else self.p.short[:, firms]; s = np.take_along_axis(s, self.at, 1); has = self.full & np.isfinite(s) & np.isfinite(self.y2[20]); n = np.maximum(has.sum(1), 1); r = self.order(s, has); low, high = has & (r < (n - np.floor(.8 * n))[:, None]), has & (r >= np.floor(.8 * n)[:, None]); m = lambda v, k: np.where(k, v, 0).sum(1) / np.maximum(k.sum(1), 1); out = []
+
+        def link(a, b):
+            a, b = (np.where(has, x - m(x, has)[:, None], 0) for x in (a, b)); return (a * b).sum(1) / np.maximum(np.sqrt((a * a).sum(1) * (b * b).sum(1)), 1e-12)
+        for f in (lambda h: m(self.y2[h], low) - m(self.y2[h], has), lambda h: m(self.y2[h], low) - m(self.y2[h], high), lambda h: -link(r, self.r2[h])):
+            out += [f(60), f(20)]
+        c = has & self.can; q = self.order(s, c); out.append(m(self.y, c & (q < 20)) - m(self.y, c)); good = self.open & (c.sum(1) > 30); return good, [np.where(good, v, 0) for v in out]
+
+    def yearly(self, result):
+        """由每一個交易日開始，滿一年時七個數字的平均。60 日的只計首 192 個訊號日，20 日的計首 232 個。"""
+        good, out = result; T, r = len(good), []
+        for v, name in zip(out, GAUGES):
+            n = YEAR - (20 if "20 日" in name else 60); c, d = (np.r_[0., np.cumsum(x)] for x in (v, good.astype(float))); t = np.arange(T); e = np.minimum(t + n, T); r.append((c[e] - c[t]) / np.maximum(d[e] - d[t], 1))
+        ok = (t >= self.first) & (t + YEAR < T); return t[ok], np.array(r)[:, ok]
+
+
+def gauge(p, times=TIMES):
+    x = Gauge(p); names = np.flatnonzero(p.b.full.any(0)); late = int(np.searchsorted(x.days, N.TWO[NEW][0]))
+
+    def one(seed):
+        firms = None
+        if seed is not None:
+            firms = np.arange(p.b.full.shape[1]); firms[names] = np.random.default_rng(seed).permutation(names)
+        return x.yearly(x.values(firms))
+    with ThreadPoolExecutor(4) as pool:
+        (t, true), *fake = pool.map(one, [None, *range(times)])
+    fake = np.stack([f for _, f in fake]); r = {}
+    for j, n in enumerate(GAUGES):
+        r[n] = {}
+        for k, z in {OLD: t < late, NEW: t >= late}.items():
+            line = float(np.quantile(fake[:, j, z], .9)); a = float((true[j, z] > line).mean()); r[n][k] = dict(line=line, power=a, real=a / (a + .1), mean=float(true[j, z].mean()), below=float((true[j, z] < 0).mean()), fake_below=float((fake[:, j, z] < 0).mean()))
+    return r | dict(verdict=quickest(r))
+
+
+def quickest(r):
+    """第四十九輪登記的規則。"""
+    best = max(GAUGES, key=lambda n: r[n][OLD]["power"]); return N.decide(best, GAUGES[0], {"判斷能力比現有的訊號紀錄高至少 10 點": r[best][NEW]["power"] >= r[GAUGES[0]][NEW]["power"] + .1})
+
+
 # ---------------------------------------------------------------- 第四十六輪
 
 def crash(data, span, times=TIMES):
@@ -147,7 +203,7 @@ def steady(old, new):
 
 
 if __name__ == "__main__":
-    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["wait", "power", "crash", "batch", "mix"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--span", choices=list(CRASH), default="old"); a = ap.parse_args(); q = lambda x: "無" if x is None else f"{100 * x:.1f}%"
+    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["wait", "power", "crash", "batch", "mix", "gauge"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--span", choices=list(CRASH), default="old"); a = ap.parse_args(); q = lambda x: "無" if x is None else f"{100 * x:.1f}%"
     if a.stage in ("wait", "mix"):
         run, rule = dict(wait=(wait, patient), mix=(mix, steady))[a.stage]; x = run(a.data, a.out, a.span); r = E.merge({f"{a.stage}_{a.span}": x})
         for n, v in x.items():
@@ -157,6 +213,6 @@ if __name__ == "__main__":
     elif a.stage == "crash":
         x = crash(a.data, a.span); E.merge({f"crash_{a.span}": x}); [print(n, {k: q(z) for k, z in v.items()}) for n, v in x.items()]
     else:
-        p = N.Pool(a.data, a.out); x = dict(power=power, batch=batch)[a.stage](p); E.merge({a.stage: x})
+        p = N.Pool(a.data, a.out); x = dict(power=power, batch=batch, gauge=gauge)[a.stage](p); E.merge({a.stage: x})
         for n, v in x.items():
             print(n, v if n == "verdict" else {k: {m: z if isinstance(z, int) else q(z) if not isinstance(z, dict) else {i: q(j) for i, j in z.items()} for m, z in u.items()} for k, u in v.items()})

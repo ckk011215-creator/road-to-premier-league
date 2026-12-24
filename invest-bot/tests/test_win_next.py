@@ -482,6 +482,16 @@ class Safe(Sample):
             p = self.pool(); g = p.group(60); r = S.batch(p, 4); v = S.lots(g, g.short, 5, .01, b.days >= K.FIRST); t = int(np.flatnonzero(np.isfinite(v))[11]); i = np.flatnonzero(g.can[t])[np.argsort(g.short[t][g.can[t]])[:5]]; self.assertAlmostEqual(v[t], g.y[t, i].mean() - .01)
             x = r[f"持有 60 日｜{S.BATCH}"][X.NEW]; z = (b.days >= X.TWO[X.NEW][0]) & (b.days < X.TWO[X.NEW][1]); q = S.lots(g, g.short, 2, X.COST, b.days >= b.days[280])[z]; q = q[np.isfinite(q)]; self.assertAlmostEqual(x["net_win"], (q > 0).mean()); self.assertAlmostEqual(x["net"], q.mean()); self.assertEqual(x["days"], len(q)); self.assertEqual(len(r), 11)
 
+    def test_seven_numbers(self):
+        """七個數字與逐日直接計算相同；滿一年只計已經有結果的日子；完全跟住沽空比例升跌的股票，相關係數是 1。"""
+        with mock.patch.object(K, "FIRST", str(self.b.days[280])), self.spans():
+            p = self.pool(); g = S.Gauge(p); res = g.values(); good, out = res; t = int(np.flatnonzero(good)[50]); i = np.flatnonzero(self.b.full[t] & np.isfinite(p.short[t]) & np.isfinite(p.y[60][t]) & np.isfinite(p.y[20][t])); s = p.short[t, i]; q = pd.Series(s).rank(pct=True).to_numpy(); u = pd.Series(-s).rank(pct=True).to_numpy()
+            for j, h in ((0, 60), (1, 20)):
+                y = p.y[h][t, i]; self.assertAlmostEqual(out[j][t], y[u > .8].mean() - y.mean()); self.assertAlmostEqual(out[j + 2][t], y[u > .8].mean() - y[q > .8].mean()); self.assertAlmostEqual(out[j + 4][t], -pd.Series(s).corr(pd.Series(y), method="spearman"), places=6)
+            c = i[p.can[t, i]]; y = p.y[60][t]; self.assertAlmostEqual(out[6][t], y[c[np.argsort(p.short[t, c])[:20]]].mean() - y[c].mean()); d, v = g.yearly(res); z = np.arange(d[30], d[30] + 232); self.assertAlmostEqual(v[1][30], out[1][z[good[z]]].mean()); z = z[:192]; self.assertAlmostEqual(v[4][30], out[4][z[good[z]]].mean()); self.assertLess(d[-1] + 252, len(good))
+            p.short = np.where(np.isfinite(p.y[60]), -p.y[60], p.short).astype(float); np.testing.assert_allclose(S.Gauge(p).values()[1][4][good], 1, atol=1e-6); r = S.gauge(self.pool(), 3); self.assertEqual(set(r), {*S.GAUGES, "verdict"})
+        f = lambda a, b: {X.OLD: dict(power=a), X.NEW: dict(power=b)}; r = {n: f(.3, .3) for n in S.GAUGES} | {S.GAUGES[5]: f(.5, .4)}; self.assertEqual((S.quickest(r)["chosen"], S.quickest(r)["result"]), (S.GAUGES[5], "有改善，值得用新數據驗證")); self.assertEqual(S.quickest(r | {S.GAUGES[5]: f(.5, .399)})["result"], "保留現有做法")
+
     def test_rules_match_the_registration(self):
         """三個合格規則與登記相同。"""
         no, yes = "保留現有做法", "有改善，值得用新數據驗證"; g = lambda y, d, w=.7, q=.8, bad=0.: dict(yearly=y, drawdown=d, net_win=w, good_year=q, bad_year=bad); names = list(S.WAIT); base = {X.NOW: g(.18, -.32, .63, .78)}

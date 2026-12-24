@@ -2,6 +2,7 @@
 
 做法：在標普 500 成分股較平穩的一半之中，撇除過去 15 日幾乎不動的，買過去 20 日場外沽空比例最低的 2 隻，次日開市買入，持有滿日數後在開市賣出。
 同一批買入會用兩種持有日數（60 日及 20 日）計算成績，並記下買入前標普 500 是否高於 200 日線，所以只需要一份紀錄就可以比較幾個版本。另有兩個參考版本：盤中升 5% 就賣，否則持有滿 60 日；短炒版，盤中升 4% 就賣，否則持有滿 20 日，IBKR 及免佣券商兩種收費都計。
+籃子版（參考）：每日把沽空比例最低的 10 隻及 20 隻當作一批，每隻金額相同，免佣券商，持有滿 60 日，整批合計才算賺蝕；對照是同一範圍每間公司各買一份。
 觀察欄 market：當日全部成分股的沽空比例平均，與過去 250 日比較是高於（正數）還是低於（負數）平常。只作記錄，不影響買賣。
 一個戶口每年只買賣幾次，次數太少，所以每個交易日都記錄一次當日會買的股票；另外記錄沽空比例最低的五分之一與全部成分股的分別，即是訊號本身。
 每次都由頭重新計算，不用保存狀態。這個程式不會連接券商，也不會落單。
@@ -48,12 +49,12 @@ def quick(b, t, i, hold, take, stake, cost):
 
 def record(b, short, rule, start, capital):
     """逐日記錄。每宗都扣除買賣兩邊的收費，次日停牌的不買。訊號：沽空比例最低的五分之一減去全部成分股（未扣費，兩邊相同）。"""
-    first, T = int(np.searchsorted(b.days, start)), len(b.days); s, moves = H.ratio(short, rule["days"], rule["need"]), H.moving(b.AC); calm = H.place(D.roll(b.R, 60).std().to_numpy(), b.full) <= .5; cost = R.costs(capital)["ibkr"]; stake = cost[1] / rule["k"]; fast = rule["fast"]; mood = [round(float(z), 3) if np.isfinite(z) else None for z in H.unusual(b.full, s)]; rows, days, nxt = [], [], None
+    first, T = int(np.searchsorted(b.days, start)), len(b.days); s, moves = H.ratio(short, rule["days"], rule["need"]), H.moving(b.AC); calm = H.place(D.roll(b.R, 60).std().to_numpy(), b.full) <= .5; cost = R.costs(capital)["ibkr"]; stake = cost[1] / rule["k"]; fast, basket = rule["fast"], rule["basket"]; mood = [round(float(z), 3) if np.isfinite(z) else None for z in H.unusual(b.full, s)]; rows, days, nxt = [], [], None
     m = b.AC[:, b.spy].astype(float); up = [bool(m[d] > m[d - 199:d + 1].mean()) for d in range(first - 1, T)]
     for d in range(first - 1, T):
-        i = np.flatnonzero(b.full[d] & np.isfinite(s[d])); ok = (calm & moves)[d, i]; best = i[ok][np.argsort(s[d, i][ok], kind="stable")[:rule["k"]]]
+        i = np.flatnonzero(b.full[d] & np.isfinite(s[d])); ok = (calm & moves)[d, i]; many = i[ok][np.argsort(s[d, i][ok], kind="stable")[:max(basket["sizes"])]]; best = many[:rule["k"]]
         if d + 1 == T:
-            nxt = dict(after=str(b.days[d]), up=up[d - first + 1], market=mood[d], buy=[str(b.names[j]) for j in best]); break
+            nxt = dict(after=str(b.days[d]), up=up[d - first + 1], market=mood[d], buy=[str(b.names[j]) for j in best], basket=[str(b.names[j]) for j in many]); break
         on = b.trade[d + 1, i]; low = H.place(-s[d:d + 1], np.isin(np.arange(len(b.names)), i)[None])[0, i] > .8; day = dict(bought=str(b.days[d + 1]), up=up[d - first + 1], market=mood[d], companies=len(i)); buy = {j: dict(bought=day["bought"], up=day["up"], market=day["market"], ticker=str(b.names[j]), ratio=round(float(s[d, j]), 4)) for j in best[b.trade[d + 1, best]]}
         for h in rule["holds"]:
             g, n, done = F.outcome(b, d + 1, i, h, stake, cost); day[str(h)] = dict(done=done, low_fifth=float(g[on & low].mean()), everyone=float(g[on].mean()), low_win=float((g[on & low] > 0).mean()), everyone_win=float((g[on] > 0).mean()), pool=float(n[on & ok].mean()), pool_win=float((n[on & ok] > 0).mean()))
@@ -65,6 +66,7 @@ def record(b, short, rule, start, capital):
         x = {w: quick(b, d + 1, i, fast["hold"], fast["take"], stake, R.costs(capital)[w]) for w in fast["cost"]}; done = d + 1 + fast["hold"] < T; day["fast"] = dict(done=done) | {w: dict(pool=float(v[1][on & ok].mean()), pool_win=float((v[1][on & ok] > 0).mean())) for w, v in x.items()}
         for j, y in buy.items():
             e = int(np.flatnonzero(i == j)[0]); g, _, held, sold = x[fast["cost"][0]]; y["fast"] = dict(gross=float(g[e]), held=int(held[e]), sold=bool(sold[e]), done=done) | {w: float(v[1][e]) for w, v in x.items()}
+        n, done = F.outcome(b, d + 1, i, basket["hold"], stake, R.costs(capital)[basket["cost"]])[1:]; day["basket"] = dict(done=done, tickers=[str(b.names[j]) for j in many], pool=float(n[on & ok].mean())) | {str(k): float(n[on & np.isin(i, many[:k])].mean()) for k in basket["sizes"]}
         days.append(day); rows += buy.values()
     return rows, days, nxt
 
@@ -73,6 +75,7 @@ def summary(rows, days, holds):
     """每種持有日數各自計算，只計已滿日數的交易。signal：最低五分之一比全部成分股多賺多少；pool：同一範圍隨便買一隻的平均結果；up：只計標普 500 高於 200 日線的買入日。
     take：止賺參考版本。done 是整批已滿日數；先賣出的一定是賺錢的，所以未滿日數的批次一律不計入勝率。
     fast：短炒參考版本，兩種收費分開計算。
+    basket：籃子版，每批合計才算賺蝕；pool 是同一範圍每間公司各買一份。
     market：按買入前全市場沽空比例低於或高於平常分開計算最長的一種持有日數，只作觀察。"""
     mean = lambda v: float(np.mean(v)) if len(v) else None; r = {}
     for h in map(str, holds):
@@ -82,6 +85,7 @@ def summary(rows, days, holds):
     r["take"] = dict(finished=len(f), open=len(rows) - len(f), win=mean([x["net"] > 0 for x in f]), net=mean([x["net"] for x in f]), held=mean([x["held"] for x in f]), pool=mean([x["pool"] for x in q]), pool_win=mean([x["pool_win"] for x in q])); h = str(max(holds)); r["market"] = {}
     f, q = [x["fast"] for x in rows if x["fast"]["done"]], [x["fast"] for x in days if x["fast"]["done"]]; ways = [w for w in (days[0]["fast"] if days else {}) if w != "done"]
     r["fast"] = dict(finished=len(f), open=len(rows) - len(f), held=mean([x["held"] for x in f])) | {w: dict(win=mean([x[w] > 0 for x in f]), net=mean([x[w] for x in f]), pool=mean([x[w]["pool"] for x in q]), pool_win=mean([x[w]["pool_win"] for x in q])) for w in ways}
+    q = [x["basket"] for x in days if x["basket"]["done"]]; r["basket"] = dict(finished=len(q), open=len(days) - len(q)) | {k: dict(win=mean([x[k] > 0 for x in q]), net=mean([x[k] for x in q])) for k in (days[0]["basket"] if days else {}) if k not in ("done", "tickers")}
     for name, side in (("低於平常", -1), ("高於平常", 1)):
         f, q = ([x[h] for x in v if x[h]["done"] and x["market"] is not None and (1 if x["market"] > 0 else -1) == side] for v in (rows, days)); r["market"][name] = dict(finished=len(f), win=mean([x["net"] > 0 for x in f]), net=mean([x["net"] for x in f]), pool=mean([x["pool"] for x in q]), pool_win=mean([x["pool_win"] for x in q]))
     return r
