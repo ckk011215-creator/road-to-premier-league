@@ -14,8 +14,8 @@ POOLS = {"全部成分股": 1.0, "較平穩的一半": .5}         # 過去 60 �
 
 class Desk:
     """逐日估計：每日收市揀分數最高的 k 隻，t+1 日開市買入，各自持有 hold 日。日子重疊但數量多，雜訊比單一戶口細，用來比較候選。"""
-    def __init__(self, path, preds, last=VAL[1]):
-        self.tb = tb = M.Table(path); self.path, self.preds = path, preds; self.end = int(np.searchsorted(tb.days, f"{last + 1}-01-01")); self.calm = self.item("vol60"); pn = R.Panel(path, f"{last}-12-31"); n = pn.n
+    def __init__(self, path, preds, last=VAL[1], spans=None):
+        self.tb = tb = M.Table(path); self.path, self.preds, self.spans = path, preds, spans or dict(dev=DEV, val=VAL); self.end = int(np.searchsorted(tb.days, f"{last + 1}-01-01")); self.calm = self.item("vol60"); pn = R.Panel(path, f"{last}-12-31"); n = pn.n
         flat = lambda a: np.concatenate([a[pn.t, pn.i], np.zeros(len(tb.t) - n, a.dtype)]); self.rise, self.high, self.bull = flat(pn.day_ret), flat(pn.high250), np.concatenate([pn.bull, np.zeros(len(tb.days) - pn.T, bool)])
 
     def item(self, name):
@@ -27,7 +27,7 @@ class Desk:
     def test(self, p, k=2, hold=20, pct=None, capital=None, bull=False):
         """p：逐格分數，愈高愈先買，空值代表不可以買。"""
         tb, y = self.tb, self.tb.y[hold]; base = R.costs()["ibkr"]; c = R.round_trip(k, *(base if pct is None else (pct, capital))); g = np.flatnonzero(np.isfinite(p) & tb.full & (tb.t < self.end - 2 - hold) & (self.bull[tb.t] | (not bull))); g = g[np.lexsort((-p[g], tb.t[g]))]; day = tb.t[g]; g = g[np.arange(len(g)) - np.searchsorted(day, day) < k]; r, year = np.asarray(y[g]), tb.year[tb.t[g]]; out = {}
-        for part, (a, b) in (("dev", DEV), ("val", VAL)):
+        for part, (a, b) in self.spans.items():
             v = r[(year >= a) & (year <= b) & np.isfinite(r)]; e = v - c; out[part] = dict(trades=len(v), gross=float(v.mean()), gross_win=float((v > 0).mean()), net=float(e.mean()), net_win=float((e > 0).mean()), gain=float(e[e > 0].mean()), loss=float(e[e <= 0].mean()))
         return out
 

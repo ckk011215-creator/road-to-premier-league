@@ -151,7 +151,7 @@ def exam(pn, versions, first, times=200, capital=CAPITAL):
             res[n][part] = dict(control=key) | {m: float((rnd[key][m] < res[n][home][m]).mean()) for m in ("total", "net", "net_win", "gross_win")}
     i0 = int(np.searchsorted(pn.days, first)); idx = pn.AC[i0:, pn.spy] / pn.AC[i0 - 1, pn.spy]
     return dict(days=[str(pn.days[i0]), str(pn.days[-1])], capital=capital, versions=res, index=dict(total=float(idx[-1] - 1), yearly=float(idx[-1] ** (252 / len(idx)) - 1), drawdown=float((idx / np.maximum.accumulate(idx) - 1).min())),
-                chance={k: {m: [float(q) for q in np.quantile(x[m], (.05, .5, .9, .95))] for m in x} for k, x in rnd.items()})
+                chance={k: {m: [float(q) for q in np.quantile(x[m], (.05, .5, .9, .95))] for m in x} | dict(all_totals=[round(float(v), 4) for v in np.sort(x["total"])]) for k, x in rnd.items()})
 
 
 def verdict(res, name, base="現有模型"):

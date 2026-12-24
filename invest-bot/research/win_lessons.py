@@ -1,12 +1,12 @@
-"""短線勝率研究的描述部分：逐項資料有沒有用、持有多久、止賺止蝕及資金大小怎樣影響勝率。規則見 WIN_RATE.md。
+"""短線勝率研究的描述部分：逐項資料有沒有用、持有多久、止賺止蝕、每一步改動及資金大小怎樣影響勝率。規則見 WIN_RATE.md。
 
-用法：python win_lessons.py --data win_data 的輸出 [--first 2003 --split 2013 --last 2020] --out 檔案.json
+用法：python win_lessons.py --data win_data 的輸出 [--preds win_model walk 的輸出] [--first 2003 --split 2013 --last 2020] --out 檔案.json
 """
 import argparse, json
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np, pandas as pd
 from numba import njit
-import win_data as D, win_rate as R
+import win_data as D, win_exam as X, win_rate as R
 from win_news import newey
 
 COST = {f"ibkr{k}": R.round_trip(k, *R.costs()["ibkr"]) for k in (1, 2, 3, 5)} | {"free": 2 * R.FREE}
@@ -62,10 +62,28 @@ def holding(path, first, last):
     return out
 
 
+def steps(d, final):
+    """由現有模型開始，每次只改一樣，直到主版本。隨機揀的一步取 20 次平均。"""
+    v = final["versions"][final["main"]]; new = np.where(d.high & (d.rise > 0), d.rise, np.nan); calm = d.calm <= X.POOLS[v["pool"]]; avg = lambda x: {p: {m: float(np.mean([q[p][m] for q in x])) for m in x[0][p]} for p in x[0]}
+    return {"現有模型：買創新高的 5 隻，持有 15 日": d.current(), "不理大市升跌，隨時可以買": d.test(new, k=5, hold=15), "由 5 隻減到 2 隻，慳手續費": d.test(new, k=2, hold=15), "持有 20 日": d.test(new), "改為在較平穩的一半之中隨機揀": avg([d.test(np.where(calm, np.random.default_rng(s).random(len(calm)), np.nan)) for s in range(20)]), "由 AI 揀": d.test(np.where(calm, d.vote(X.SETS[v["members"]]), np.nan))}
+
+
+def money(d, final):
+    """主版本在不同本金、注數及收費之下的成績。"""
+    v = final["versions"][final["main"]]; p = np.where(d.calm <= X.POOLS[v["pool"]], d.vote(X.SETS[v["members"]]), np.nan); return [dict(capital=c, k=k, **d.test(p, k=k, pct=R.SLIP + R.FX_FEE, capital=c * R.FX)) for c in (160, 500, 1000, 5000) for k in (1, 2, 3, 5)] + [dict(capital=0, k=k, **d.test(p, k=k, pct=R.FREE, capital=0.0)) for k in (1, 2, 3, 5)]
+
+
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(); ap.add_argument("--data", required=True); ap.add_argument("--first", type=int, default=2003); ap.add_argument("--split", type=int, default=2013); ap.add_argument("--last", type=int, default=2020); ap.add_argument("--out", required=True); a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument("--data", required=True); ap.add_argument("--preds"); ap.add_argument("--first", type=int, default=2003); ap.add_argument("--split", type=int, default=2013); ap.add_argument("--last", type=int, default=2020); ap.add_argument("--out", required=True); a = ap.parse_args()
     with ProcessPoolExecutor(3) as ex:
         s = [x for y in ex.map(single, [(a.data, f, a.first, a.split, a.last) for f in D.FEATURES]) for x in y]
-    r = dict(span=[a.first, a.split, a.last], cost=COST, single=s, exits=exits(a.data, a.split, a.last), holding=holding(a.data, a.first, a.last)); json.dump(r, open(a.out, "w"), ensure_ascii=False, indent=1)
+    r = dict(span=[a.first, a.split, a.last], cost=COST, single=s, exits=exits(a.data, a.split, a.last), holding=holding(a.data, a.first, a.last))
+    if a.preds:
+        final = json.load(open(f"{X.HERE}/results/win_rate_final.json")); d = X.Desk(a.data, a.preds, a.last, dict(dev=(a.first, a.split - 1), val=(a.split, a.last))); r["steps"], r["money"] = steps(d, final), money(d, final)
+        for n, x in r["steps"].items():
+            X.show(n, x)
+        for x in r["money"]:
+            X.show(f"£{x['capital']} {x['k']} 注" if x["capital"] else f"免佣 {x['k']} 注", x)
+    json.dump(r, open(a.out, "w"), ensure_ascii=False, indent=1)
     p = pd.DataFrame(s); p = p[p.hold == 20]; p = p.loc[p.groupby("name").dev.idxmax()].sort_values("t", ascending=False); print((p.set_index("name")[["side", "dev", "val", "t", "dev_win", "val_win"]] * [1, 100, 100, 1, 100, 100]).round(2).to_string())
     print(pd.DataFrame(r["exits"]["rows"]).round(4).to_string(index=False)); print(pd.DataFrame(r["holding"]).drop(columns="net_win").round(3).to_string(index=False))
