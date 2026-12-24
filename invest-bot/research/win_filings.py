@@ -375,7 +375,7 @@ def _short_day(job):
 
 def short_table(data, out, workers=3):
     """每日每隻股票的沽空成交量及總成交量（只包括場外成交）。"""
-    f = np.load(f"{data}/base.npz"); days, names, member = [str(d) for d in f["days"]], [str(n) for n in f["names"]], f["member"]; first = days.index(SHORT_START); used = set(np.flatnonzero(member[first:].any(0))); names = [n if i in used else "" for i, n in enumerate(names)]; A = np.full((2, len(days), len(names)), np.nan, np.float32)
+    f = np.load(f"{data}/base.npz"); days, names = [str(d) for d in f["days"]], [str(n) for n in f["names"]]; first = days.index(SHORT_START); A = np.full((2, len(days), len(names)), np.nan, np.float32)
     with ProcessPoolExecutor(workers) as pool:
         for k, r in zip(range(first, len(days)), pool.map(_short_day, [(f"{out}/short/{d}.txt.gz", d, names) for d in days[first:]], chunksize=50)):
             A[:, k] = r

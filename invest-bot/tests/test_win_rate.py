@@ -28,6 +28,7 @@ try:
     import win_public_ai as P
     import win_rate as R
     import win_rawprice as B
+    import win_short as K
 except ImportError:
     D = None
 
@@ -290,6 +291,34 @@ class Filings(unittest.TestCase):
 
     def test_verdict(self):
         r = lambda a, b, t: T.verdict({"a": dict(extra=a), "b": dict(extra=b), "c": dict(t=t)}); self.assertEqual([r(1, 1, 3.1), r(1, 1, 2.5), r(1, 1, 1.9), r(-1, 1, 4)], ["有證據", "有跡象，未夠證據", "未證明有用", "未證明有用"])
+
+
+class LowShort(unittest.TestCase):
+    """沽空比例低的做法：只用當日已知的資料，幾乎不動的公司不買，指數以外的公司選得正確。"""
+    def test_ratio_uses_totals_and_past_only(self):
+        s, v = np.full((30, 1), 2.), np.full((30, 1), 10.); s[5], v[5] = 90, 100; r = K.ratio(np.stack([s, v]))
+        self.assertTrue(np.isnan(r[:14]).all()); self.assertAlmostEqual(r[19, 0], (19 * 2 + 90) / (19 * 10 + 100)); self.assertAlmostEqual(r[25, 0], .2)       # 第 25 日起，第 5 日已經不在 20 日之內
+        later = np.stack([s, v]); later[:, 26:] = 7; np.testing.assert_array_equal(K.ratio(later)[:26], r[:26])
+
+    def test_still_stocks(self):
+        rng = np.random.default_rng(1); a = np.exp(np.cumsum(rng.normal(0, [.001, .02], (60, 2)), 0)); m = K.moving(a); self.assertFalse(m[:, 0].any()); self.assertTrue(m[15:, 1].all()); self.assertFalse(m[:14].any())
+
+    def test_strict_t(self):
+        x = np.random.default_rng(2).normal(.1, 1, 4000); self.assertAlmostEqual(K.apart(x), .1 * np.sqrt(200), delta=.8); y = np.repeat(np.random.default_rng(3).normal(0, 1, 200), 20); self.assertLess(abs(K.apart(y)), 3)          # 重複二十次的數據不會被當成二十倍證據
+
+    def group(self):
+        rng = np.random.default_rng(4); T, N = 400, 60; short = rng.uniform(.2, .7, (T, N)); y = rng.normal(0, .05, (T, N)) - .1 * (short - .45); vol = rng.uniform(.01, .03, (T, N)); moves = np.ones((T, N), bool); moves[:, 0] = False; short[:, 0] = .01
+        return K.Group(pd.bdate_range("2012-01-02", periods=T).strftime("%Y-%m-%d").to_numpy().astype(str), np.ones((T, N), bool), y, short, vol, moves)
+
+    def test_group_finds_planted_signal(self):
+        g = self.group(); s = {"全期": ("2012-01-01", "2014-01-01")}; r = g.spans(s)["全期"]; self.assertGreater(r["extra"], .01); self.assertGreater(r["t"], 3); self.assertGreater(r["low"], 0); self.assertLess(K.Group(g.days, g.can, g.y, 1 - g.short, g.short, g.moves).spans(s)["全期"]["extra"], 0)
+        t, i = g.pick(g.short, g.can & g.moves, 2); self.assertFalse((i == 0).any()); self.assertEqual(np.bincount(t).max(), 2); np.testing.assert_array_equal(np.sort(i[t == 7]), np.sort(np.argsort(np.where(g.moves[7], g.short[7], 9))[:2]))
+        w = g.small(s)["全部，2 隻，IBKR 收費"]; self.assertGreater(w["沽空比例低"]["全期"]["net"], w["隨便抽"]["全期"]["net"])
+
+    def test_outsiders(self):
+        """成分股、太便宜、成交太少、代號對錯的公司都不可以入選。"""
+        T, N = 40, 7; one = np.ones((T, N)); member = np.zeros((T, N), bool); member[:20, 1] = True; PX, DV = 50 * one, 5e7 * one; PX[:, 2] = 3; DV[:, 3] = 1e6; S = np.stack([1e5 * one, 3e5 * one]); S[1, :, 4] = 1e3; S[1, :, 3] = 6e3
+        b = SimpleNamespace(member=member, trade=np.ones((T, N), bool), old=np.ones((T, N), bool), AO=PX, AH=PX, PX=PX, DV=DV, spy=6); r = K.outsiders(b, S, np.full((T, N), np.nan)); self.assertEqual(np.flatnonzero(r[10]).tolist(), [0, 5]); self.assertEqual(np.flatnonzero(r[30]).tolist(), [0, 1, 5])
 
 
 if __name__ == "__main__":
