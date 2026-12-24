@@ -1,4 +1,4 @@
-"""第十二至五十七輪改進的測試：不偷看未來、買賣日子及公布時間正確、判斷規則與登記相同。需要 research/requirements.txt 的套件；沒有安裝就略過。"""
+"""第十二至六十輪改進的測試：不偷看未來、買賣日子及公布時間正確、判斷規則與登記相同。需要 research/requirements.txt 的套件；沒有安裝就略過。"""
 import gzip, json, os, sys, tempfile, unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -9,6 +9,7 @@ if D is not None:
     import numpy as np
     import pandas as pd
     import win_basket as B
+    import win_cost as C
     import win_goal as J
     import win_entry as E
     import win_filings as F
@@ -612,6 +613,41 @@ class Goal(Sample):
         for k in ((.0899, -.2799, .5, .75), (.0901, -.2801, .5, .75), (.0901, -.2799, .5, .749)):
             self.assertEqual(j(ss=k), dict(quick=yes, teams=yes, stops=no))
         self.assertEqual(J.judge(best | dict(teams=J.ONE, stops=J.FREE_FALL), make(), make())["teams"]["result"], no)
+
+
+
+@unittest.skipIf(D is None, "未安裝研究用套件")
+class Cost(Goal):
+    """第五十八至六十輪。"""
+    test_one_basket_is_the_registered_method = test_stop_fading_goal_and_teams_by_hand = test_account_and_yearly_table = test_rules_match_the_registration = None
+
+    def test_keeping_the_same_share_costs_nothing(self):
+        """到期時最低的仍然是同一隻：繼續持有，只付一次買入收費；預設做法照舊每次付兩邊。"""
+        pn, s, can = self.flat(); pn.AC = 100 * 1.001 ** np.arange(240.)[:, None] * np.ones(30); pn.AO, pn.PX, pn.last = pn.AC.copy(), pn.AC, np.full(30, 239); grow = lambda a, b: 1.001 ** (b - a)
+        go = lambda **k: Y.ladder(pn, s, can, None, 10, 6, False, 1, 20, fee=(.002, 0.), again=True, **k); (a, la), (b, lb) = go(), go(keep=True); one = a[0] / .998; self.assertAlmostEqual(b[-1], one * .998 * grow(10, 239)); n = len(la); self.assertEqual(n, 11); self.assertAlmostEqual(a[-1], one * .998 ** (2 * n + 1) * grow(10, 239)); self.assertEqual([x[:3] for x in la], [x[:3] for x in lb]); np.testing.assert_allclose(b, one * .998 * 1.001 ** np.arange(230))
+        half = Y.ladder(pn, s, can, None, 10, 6, False, 1, 20, fee=(.002, 0.), again=True, keep=True, part=np.full(240, .5))[0]; w = one * .5; self.assertAlmostEqual(half[-1], one - w * 1.002 + w * grow(10, 239)); np.testing.assert_allclose(Y.ladder(pn, s, can, None, 10, 6, False, 3, 20, fee="free")[0], Y.ladder(pn, s, can, None, 10, 6, False, 3, 20, fee=(.002, 0.))[0])
+        w = np.random.default_rng(5).random((240, 30)); x, y = (Y.ladder(pn, w, can, None, 10, 2, False, 3, 20, fee=(.002, 0.), again=True, keep=q) for q in (False, True)); moved = {(q[0], q[2]) for q in x[1]}; self.assertEqual(sum((q[1], q[2]) in moved for q in x[1]) == 0, np.allclose(x[0], y[0]))
+
+    def test_changing_baskets_keeps_the_overlap(self):
+        """不保留的時候與第五十三輪相同；保留的時候只有離開及新加入的股票付收費。"""
+        pn, p = self.panel(), self.pool()
+        for goal, hold in ((.03, 60), (9., 20)):
+            (a, la), (b, lb) = J.crew(pn, p.short, p.can, 300, goal, hold=hold), C.swap(pn, p.short, p.can, 300, goal, hold=hold, keep=False); np.testing.assert_allclose(a, b, atol=1e-5); np.testing.assert_allclose([x[:3] for x in la], [x[:3] for x in lb], atol=1e-5)
+        pn, s, can = self.flat(); s[60:] = np.abs(np.arange(30) - 9.6); pn.AC[40:, :5], pn.AO[40:, :5] = 90., 90.; pn.AC[40:, 5:10], pn.AO[40:, 5:10] = 110., 110.; v, log = C.swap(pn, s, can, 10, 9.); self.assertEqual([x[:2] for x in log], [(10, 70), (70, 130), (130, 190)]); self.assertEqual([x[3] for x in log], [5, 10, 10])
+        one = .998 / 10; keep, out = 5 * one * 1.1, 5 * one * .9 * .998; self.assertAlmostEqual(log[0][2], keep + out - 1); after = keep + out * .998; self.assertAlmostEqual(v[60], after); self.assertAlmostEqual(v[-1], after); self.assertAlmostEqual(log[1][2], after / (keep + out) - 1); self.assertAlmostEqual(log[2][2], 0.)
+        v, log = C.swap(pn, s, can, 10, .5, keep=False); self.assertEqual([x[3] for x in log], [0, 0, 0]); self.assertAlmostEqual(v[-1], .998 ** 7)
+        pn, s, can = self.flat(400); s[60:] = np.abs(np.arange(30) - 9.6); pn.AC[40:, :5], pn.AO[40:, :5] = 90., 90.; pn.AC[40:, 5:10], pn.AO[40:, 5:10] = 110., 110.; r = C.basket(pn, s, can, 10, 1, goal=9.); self.assertAlmostEqual(r["kept"], 55 / 60); self.assertAlmostEqual(r["net_win"], 0.); self.assertEqual(r["trades"], 6)
+
+    def test_strength_by_hand(self):
+        x = np.arange(40.)[None] + 1; can = np.ones((1, 40), bool); self.assertAlmostEqual(C.strength(x, can)[0], (20.5 - 4.5) / 19.5); y = x.copy(); y[0, :8] -= 10; self.assertAlmostEqual(C.strength(y, can)[0], (20.5 + 5.5) / 19.5); can[0, 30:] = False; self.assertTrue(np.isnan(C.strength(x, can)[0]))
+        z = np.arange(10.); self.assertEqual(C.thirds(z, 5).tolist(), [-1] * 5 + [2] * 5); self.assertEqual(C.thirds(-z, 5)[-1], 0); self.assertEqual(C.thirds(np.array([1., 2, 3, 4, 2.5]), 4)[-1], 1); self.assertEqual(C.thirds(np.array([1., np.nan, 3, 4, 2.5]), 4)[-1], -1)
+        d = np.array([1., 2, 3, 0, 1, 2, 5, 5]); a, b = np.arange(8) < 3, (np.arange(8) >= 3) & (np.arange(8) < 6); r = C.contrast(d, a, b, 1); self.assertAlmostEqual(r["gap"], 1.); self.assertAlmostEqual(r["t"], 1 / np.sqrt(2 / 3))
+
+    def test_cost_rules_match_the_registration(self):
+        f = lambda y, g, d: dict(yearly=y, good_year=g, drawdown=d); make = lambda *x: {C.EXCHANGE: {"a": dict(before=f(.1, .8, -.3), after=f(*x))}}; ok = (.1031, .7901, -.3099); go = lambda x, y: C.settle(make(*x), make(*y))["a"]["result"]; self.assertEqual(go(ok, ok), "採用")
+        for bad in ((.1029, .8, -.3), (.2, .7899, -.3), (.2, .8, -.3101)):
+            self.assertEqual({go(ok, bad), go(bad, ok)}, {C.KEEP})
+        g = lambda a, t, w: {"強減弱，20 日": dict(gap=a, t=t), "最強三分之一": dict(win=w), "全部": dict(win=.7)}; go = lambda x, y: C.picky({X.OLD: g(*x), X.NEW: g(*y)})["result"]; self.assertEqual(go((.01, 2., 0), (.01, 1.5, .7301)), "只在訊號強的日子買"); self.assertEqual({go(*x) for x in (((.01, 1.99, 0), (.01, 1.5, .8)), ((.01, 2., 0), (.01, 1.49, .8)), ((.01, 2., 0), (.01, 1.5, .7299)), ((-.01, 2., 0), (.01, 1.5, .8)))}, {C.KEEP})
 
 
 if __name__ == "__main__":

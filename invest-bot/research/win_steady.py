@@ -26,11 +26,11 @@ def target(pn, t, e, i, p, take, cut):
     x = int(np.argmax(hit)); o = pn.AO[t + x, i] if x and np.isfinite(pn.AO[t + x, i]) else p; return t + x, float(min(o, p * (1 - cut)) if down[x] else max(o, p * (1 + take)))
 
 
-def ladder(pn, score, can, kind, start, step=0, spread=False, k=2, hold=HOLD, capital=R.CAPITAL, stop=None, leave=None, take=0., cut=0., fee="ibkr", part=None, ways=None, wait=False, starts=None, most=1, again=False):
+def ladder(pn, score, can, kind, start, step=0, spread=False, k=2, hold=HOLD, capital=R.CAPITAL, stop=None, leave=None, take=0., cut=0., fee="ibkr", part=None, ways=None, wait=False, starts=None, most=1, again=False, keep=False):
     """k 注各自獨立：第 n 注在 start + n × step 那日開市買入，持有 hold 日後在開市賣出，同一個開市再買下一隻。score 愈細愈先買，用前一日收市的資料。
     spread：不可以與其他注正在持有的股票屬於同一行業。stop：前一日收市有警號就不買；leave：收市有警號，下一個開市就賣出。
-    take、cut：盤中止賺及止蝕（0 代表不設），同一日兩個價位都到，當作先止蝕。fee：ibkr 或 free（免佣券商）。part：每日收市時決定的投入比例，餘下的留作現金。ways：期滿之前的盤中賣出，可以分幾次，傳回 [(日子, 成交價, 份額)]。wait：盤中賣出之後，等到原定期滿那日才再買（第四十四輪用）。starts：每一注在 start 之後第幾日買入，代替 n × step；most：spread 時同一行業最多幾隻；again：當日期滿的股票可以即時再買（第五十二輪用）。傳回每日總值（由 start 起）及交易紀錄（買入日, 賣出日, 公司, 未扣費, 扣費後）。"""
-    pct, usd = R.costs(capital)[fee]; stake = capital * R.FX / k; cash = [stake] * k; V = np.full((k, pn.T - start), stake); have = [(-1, -1)] * k; until = {}; log = []; todo = [(start + (n * step if starts is None else starts[n]), n) for n in range(k)]
+    take、cut：盤中止賺及止蝕（0 代表不設），同一日兩個價位都到，當作先止蝕。fee：ibkr 或 free（免佣券商），或者（每邊百分比, 0）。part：每日收市時決定的投入比例，餘下的留作現金。ways：期滿之前的盤中賣出，可以分幾次，傳回 [(日子, 成交價, 份額)]。wait：盤中賣出之後，等到原定期滿那日才再買（第四十四輪用）。starts：每一注在 start 之後第幾日買入，代替 n × step；most：spread 時同一行業最多幾隻；again：當日期滿的股票可以即時再買（第五十二輪用）；keep：再買的正好是期滿的那一隻，就當作繼續持有，不付收費（第五十九輪用，每宗的扣費後回報仍然照計收費）。傳回每日總值（由 start 起）及交易紀錄（買入日, 賣出日, 公司, 未扣費, 扣費後）。"""
+    pct, usd = fee if isinstance(fee, tuple) else R.costs(capital)[fee]; full = [None] * k; stake = capital * R.FX / k; cash = [stake] * k; V = np.full((k, pn.T - start), stake); have = [(-1, -1)] * k; until = {}; log = []; todo = [(start + (n * step if starts is None else starts[n]), n) for n in range(k)]
     while todo:
         t, n = heapq.heappop(todo)
         if t >= pn.T:
@@ -44,7 +44,7 @@ def ladder(pn, score, can, kind, start, step=0, spread=False, k=2, hold=HOLD, ca
         i = int(np.nanargmin(s)) if np.isfinite(s).any() else -1
         if i < 0 or not pn.trade[t, i]:
             V[n, t - start:] = cash[n]; heapq.heappush(todo, (t + 1, n)); continue
-        p = pn.AC[t, i] if np.isnan(pn.AO[t, i]) else pn.AO[t, i]; v = cash[n] * (1. if part is None else part[t - 1]); c = R.fee(v, v / pn.PX[t, i], pct, usd); v = min(v, cash[n] - c); left = cash[n] - v - c; q = v / p; e = t + hold
+        p = pn.AC[t, i] if np.isnan(pn.AO[t, i]) else pn.AO[t, i]; v = cash[n] * (1. if part is None else part[t - 1]); c = R.fee(v, v / pn.PX[t, i], pct, usd); v = min(v, cash[n] - c); v, c, cash[n] = (full[n][0], 0., cash[n] + full[n][1]) if keep and have[n] == (i, t) and full[n] else (v, c, cash[n]); left = cash[n] - v - c; q = v / p; e = t + hold
         if leave is not None and leave[t:e - 1].any():
             e = t + int(np.argmax(leave[t:e - 1])) + 1
         while e < pn.T and e <= pn.last[i] and not pn.trade[e, i]:                                        # 停牌：等下一個真實成交價
@@ -59,7 +59,7 @@ def ladder(pn, score, can, kind, start, step=0, spread=False, k=2, hold=HOLD, ca
             cash[n] = left + got; V[n, a - start:] = cash[n]; have[n] = (i, a); until[i] = e; log.append((t, a, i, back / p - 1, got / (v + c) - 1)); heapq.heappush(todo, (max(e, a + 1) if wait else a + 1, n)); continue
         left += got; q *= rest; gone = pn.last[i] < min(e, pn.T - 1); e = int(pn.last[i]) + 1 if gone else e; V[n, a - start:] = left + q * pn.AC[a:, i][:pn.T - a]; have[n] = (i, e); until[i] = e
         if e < pn.T:
-            out = pn.AC[e, i] if gone or np.isnan(pn.AO[e, i]) else pn.AO[e, i]; w = q * out; f = 0. if gone else R.fee(w, w / pn.PX[e, i], pct, usd); cash[n] = left + w - f; V[n, e - start:] = cash[n]; log.append((t, e, i, (back + rest * out) / p - 1, (got + w - f) / (v + c) - 1)); heapq.heappush(todo, (e + gone, n))
+            out = pn.AC[e, i] if gone or np.isnan(pn.AO[e, i]) else pn.AO[e, i]; w = q * out; f = 0. if gone else R.fee(w, w / pn.PX[e, i], pct, usd); full[n] = None if gone else (w, f); cash[n] = left + w - f; V[n, e - start:] = cash[n]; log.append((t, e, i, (back + rest * out) / p - 1, (got + w - f) / (v + c) - 1)); heapq.heappush(todo, (e + gone, n))
     return V.sum(0), log
 
 
