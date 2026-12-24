@@ -26,11 +26,11 @@ def target(pn, t, e, i, p, take, cut):
     x = int(np.argmax(hit)); o = pn.AO[t + x, i] if x and np.isfinite(pn.AO[t + x, i]) else p; return t + x, float(min(o, p * (1 - cut)) if down[x] else max(o, p * (1 + take)))
 
 
-def ladder(pn, score, can, kind, start, step=0, spread=False, k=2, hold=HOLD, capital=R.CAPITAL, stop=None, leave=None, take=0., cut=0., fee="ibkr", part=None, ways=None, wait=False):
+def ladder(pn, score, can, kind, start, step=0, spread=False, k=2, hold=HOLD, capital=R.CAPITAL, stop=None, leave=None, take=0., cut=0., fee="ibkr", part=None, ways=None, wait=False, starts=None, most=1, again=False):
     """k 注各自獨立：第 n 注在 start + n × step 那日開市買入，持有 hold 日後在開市賣出，同一個開市再買下一隻。score 愈細愈先買，用前一日收市的資料。
     spread：不可以與其他注正在持有的股票屬於同一行業。stop：前一日收市有警號就不買；leave：收市有警號，下一個開市就賣出。
-    take、cut：盤中止賺及止蝕（0 代表不設），同一日兩個價位都到，當作先止蝕。fee：ibkr 或 free（免佣券商）。part：每日收市時決定的投入比例，餘下的留作現金。ways：期滿之前的盤中賣出，可以分幾次，傳回 [(日子, 成交價, 份額)]。wait：盤中賣出之後，等到原定期滿那日才再買（第四十四輪用）。傳回每日總值（由 start 起）及交易紀錄（買入日, 賣出日, 公司, 未扣費, 扣費後）。"""
-    pct, usd = R.costs(capital)[fee]; stake = capital * R.FX / k; cash = [stake] * k; V = np.full((k, pn.T - start), stake); have = [(-1, -1)] * k; until = {}; log = []; todo = [(start + n * step, n) for n in range(k)]
+    take、cut：盤中止賺及止蝕（0 代表不設），同一日兩個價位都到，當作先止蝕。fee：ibkr 或 free（免佣券商）。part：每日收市時決定的投入比例，餘下的留作現金。ways：期滿之前的盤中賣出，可以分幾次，傳回 [(日子, 成交價, 份額)]。wait：盤中賣出之後，等到原定期滿那日才再買（第四十四輪用）。starts：每一注在 start 之後第幾日買入，代替 n × step；most：spread 時同一行業最多幾隻；again：當日期滿的股票可以即時再買（第五十二輪用）。傳回每日總值（由 start 起）及交易紀錄（買入日, 賣出日, 公司, 未扣費, 扣費後）。"""
+    pct, usd = R.costs(capital)[fee]; stake = capital * R.FX / k; cash = [stake] * k; V = np.full((k, pn.T - start), stake); have = [(-1, -1)] * k; until = {}; log = []; todo = [(start + (n * step if starts is None else starts[n]), n) for n in range(k)]
     while todo:
         t, n = heapq.heappop(todo)
         if t >= pn.T:
@@ -38,9 +38,9 @@ def ladder(pn, score, can, kind, start, step=0, spread=False, k=2, hold=HOLD, ca
         if stop is not None and stop[t - 1]:
             V[n, t - start:] = cash[n]; heapq.heappush(todo, (t + 1, n)); continue
         s = np.where(can[t - 1], score[t - 1], np.nan); others = [i for m, (i, e) in enumerate(have) if m != n and e > t]
-        s[[i for i, e in until.items() if e >= t]] = np.nan                                              # 昨日收市時仍持有的，今日不會再買
+        s[[i for i, e in until.items() if e >= t + again]] = np.nan                                              # 昨日收市時仍持有的，今日不會再買
         if spread and others:
-            s[np.isin(kind, kind[others])] = np.nan
+            s[np.isin(kind, np.flatnonzero(np.bincount(kind[others]) >= most))] = np.nan
         i = int(np.nanargmin(s)) if np.isfinite(s).any() else -1
         if i < 0 or not pn.trade[t, i]:
             V[n, t - start:] = cash[n]; heapq.heappush(todo, (t + 1, n)); continue
@@ -70,7 +70,7 @@ def after(year, qs):
 
 def look(pn, score, can, kind, first, step, spread, shifts=SHIFTS, k=2, idle=0., qs=(), rate=None, busy=False, **alarm):
     """由 shifts 個相鄰的日子分別開始。全部由最後一注買入那日起計，所以沒有買齊之前的日子不計。idle：一直沒有投入的現金（美元），不計利息。qs：另外列出一年後的百分位。rate：每日 1 單位其他貨幣兌多少美元，用來換算總值。busy：另外列出平均有幾多成時間持有股票（只計已經賣出的）。"""
-    i0 = int(np.searchsorted(pn.days, first)); r, every = [], []; ready = max(step * (k - 1) - 1, 0)
+    i0 = int(np.searchsorted(pn.days, first)); r, every = [], []; ready = max((step * (k - 1) if alarm.get("starts") is None else max(alarm["starts"])) - 1, 0)
     for j in range(shifts):
         v, log = ladder(pn, score, can, kind, i0 + j, step, spread, k, **alarm); held = sum(x[1] - x[0] for x in log) / (k * len(v)); v = v if rate is None else v / rate[i0 + j:]; v = (v[ready:] + idle) / (v[ready] + idle); w = np.array([x[4] for x in log]); year = v[252:] / v[:-252] - 1; every.append(year); r.append(dict(total=v[-1] - 1, yearly=v[-1] ** (252 / len(v)) - 1, drawdown=(v / np.maximum.accumulate(v) - 1).min(), net_win=(w > 0).mean(), net=w.mean(), trades=len(w), good_month=(v[21:] > v[:-21]).mean(), good_quarter=(v[60:] > v[:-60]).mean(), good_year=(year > 0).mean(), bad_year=np.quantile(year, .1)) | (dict(busy=held) if busy else {}))
     return {m: float(np.mean([x[m] for x in r])) for m in r[0]} | dict(worst_tenth=float(np.quantile([x["total"] for x in r], .1)), best_tenth=float(np.quantile([x["total"] for x in r], .9)), worst_drawdown=float(min(x["drawdown"] for x in r))) | after(np.concatenate(every), qs)

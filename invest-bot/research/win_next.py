@@ -22,8 +22,8 @@ NOTICES = {"2004-10 至 2018-07": ("2004-10-01", H.MIDDLE), NEW: (H.MIDDLE, H.LA
 
 class Pool:
     """現有低沽空版可以選的公司：標普 500 成分股之中較平穩的一半、不是幾乎不動、有沽空數據。"""
-    def __init__(self, data, out, holds=(20, 40, 60)):
-        self.b = b = D.load(data); self.S = np.load(f"{out}/short.npy").astype(float); self.short = H.ratio(self.S); self.vol, self.moves = D.roll(b.R, 60).std().to_numpy(), H.moving(b.AC)
+    def __init__(self, data, out, holds=(20, 40, 60), fix=lambda b: b):
+        self.b = b = fix(D.load(data)); self.S = np.load(f"{out}/short.npy").astype(float); self.short = H.ratio(self.S); self.vol, self.moves = D.roll(b.R, 60).std().to_numpy(), H.moving(b.AC)
         self.can = b.full & (H.place(self.vol, b.full) <= .5) & self.moves & np.isfinite(self.short); self.y = {h: D.forward(b, h).astype(float) for h in holds}
 
     def group(self, hold, can=None, score=None):

@@ -138,9 +138,9 @@ def quickest(r):
 
 # ---------------------------------------------------------------- 第四十六輪
 
-def crash(data, span, times=TIMES):
-    """隨便買 2 隻的戶口：每次買入都在同一範圍隨機抽。2000 及 2008 兩段全部由第一日開始；其他兩段由 60 個不同日子輪流開始，與低沽空版比較。"""
-    first, until = CRASH[span]; pn = R.Panel(data, until); can = pn.full & H.moving(pn.AC) & (pn.grid(np.load(f"{data}/r_vol60.npy").astype(float)) <= .5); i0 = int(np.searchsorted(pn.days, first)); own = span in H.SPLIT
+def crash(data, span, times=TIMES, fair=None):
+    """隨便買 2 隻的戶口：每次買入都在同一範圍隨機抽。2000 及 2008 兩段全部由第一日開始；其他兩段由 60 個不同日子輪流開始，與低沽空版比較。fair：另一種選股範圍（第五十輪更正之後的）。"""
+    first, until = CRASH[span]; pn = R.Panel(data, until); can = pn.full & H.moving(pn.AC) & (pn.grid(np.load(f"{data}/r_vol60.npy").astype(float)) <= .5) if fair is None else fair(pn); i0 = int(np.searchsorted(pn.days, first)); own = span in H.SPLIT
     ways = {"任何時候都買": {}} if own else {"任何時候都買": {}, "標普 500 高於 200 日線才買": dict(stop=under(pn)), "只投入一半資金": dict(part=np.full(pn.T, .5)), "升 5% 就賣，最多 60 日": dict(take=.05), "升 4% 就賣，最多 20 日，免佣券商": dict(take=.04, hold=20, step=10, fee="free"), CALM: dict(k=10, step=6, fee="free", part=np.full(pn.T, .75))}
 
     def one(seed):
