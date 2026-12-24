@@ -1,0 +1,7 @@
+# 第三方原始數據、可重新產生的每日回報、模擬盤狀態及任何密鑰，一律不入庫
+research/data/
+research/results/*_returns.csv
+state/
+*.npz
+*.log
+.env
