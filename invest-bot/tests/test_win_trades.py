@@ -65,6 +65,11 @@ class Trades(base.Sample):
     def test_ai_rules(self):
         r = lambda **k: {n: dict(fifth={W.OLD: dict(t=k[n])}, two={W.OLD: dict(net_win=k[n] / 10, net=k[n] / 100)}) for n in k}; x = {W.NOW: 2.6, I.PLAIN: 2.4, I.RICH: 2.95}; self.assertTrue(I.go(r(**x), W.OLD)["go_on"]); self.assertFalse(I.go(r(**(x | {I.PLAIN: 2.7})), W.OLD)["go_on"]); v = I.confirm(r(**x), W.OLD); self.assertEqual(len(v["checks"]), 4); self.assertTrue(all(v["checks"].values())); self.assertFalse(all(I.confirm(r(**(x | {I.PLAIN: 3.})), W.OLD)["checks"].values()))
 
+    def test_average_of_two_ranks(self):
+        """第一百零四輪：兩個名次的平均，只在可以選的公司之中排；揀選條件兩項都要符合。"""
+        short, retail, can = np.array([[.1, .2, .3, .4, .0]]), np.array([[.04, .01, .02, .03, .0]]), np.array([[True, True, True, True, False]]); x = W.both(short, retail, can); np.testing.assert_allclose(x[0, :4], [(.25 + 1.) / 2, (.5 + .25) / 2, (.75 + .5) / 2, (1. + .75) / 2]); self.assertTrue(np.isnan(x[0, 4]))
+        q = lambda t, w, n: dict(fifth={W.OLD: dict(t=t)}, two={W.OLD: dict(net_win=w, net=n)}); now = q(2.8, .74, .048); go = lambda *v: W.worth({W.NOW: now, W.BOTH: q(*v)}, W.OLD)["go_on"]; self.assertTrue(go(3.1, .74, .048)); self.assertFalse(go(3.05, .75, .05)); self.assertFalse(go(3.5, .73, .05)); self.assertFalse(go(3.5, .75, .047))
+
 
 if __name__ == "__main__":
     unittest.main()

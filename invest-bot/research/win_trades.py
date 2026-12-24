@@ -178,6 +178,24 @@ def timed(data, out, keep, late=False):
     return r | dict(verdict=confirm(r, json.load(open(f"{HERE}/results/win_rate_trades.json"))["clock"]["verdict"]["best"], NEW) if late else pick(r, OLD))
 
 
+BOTH = "壬：現有的沽空比例及散戶沽空，兩個名次平均"
+
+
+def both(short, retail, can):
+    """第一百零四輪。兩種沽空各自在當日可以選的公司之中排名次（0 至 1），再平均，愈低愈好。"""
+    return (H.place(short, can) + H.place(retail, can)) / 2
+
+
+def blend(data, out, keep, late=False):
+    """第一百零四輪。late=False：只看 2018-07 之前，揀選；late=True：2018-08 之後，確認。"""
+    p, part, at, X, can, *_ = load(data, out, keep); r = compare(p, {SHORTS: X[SHORTS], BOTH: both(p.short, X[SHORTS], can)}, can, N.TWO if late else {OLD: N.TWO[OLD]}); return r | dict(verdict=confirm(r, BOTH, NEW) if late else worth(r, OLD))
+
+
+def worth(r, span):
+    """第一百零四輪登記的揀選條件，兩項都要符合。"""
+    a, b = r[BOTH], r[NOW]; x, y = a["two"][span], b["two"][span]; checks = {"t 值高過現有最少 0.3": a["fifth"][span]["t"] >= b["fifth"][span]["t"] + BETTER, "2 隻、60 日的勝率及每宗平均都不低於現有": x["net_win"] >= y["net_win"] and x["net"] >= y["net"]}; return dict(checks={k: bool(v) for k, v in checks.items()}, go_on=bool(all(checks.values())))
+
+
 def merge(r):
     p = f"{HERE}/results/win_rate_trades.json"
     with open(f"{p}.lock", "w") as lock:
@@ -186,12 +204,12 @@ def merge(r):
 
 
 if __name__ == "__main__":
-    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["fetch", "pack", "first", "second", "clock", "clock_late"]); ap.add_argument("--data", required=True); ap.add_argument("--keep", required=True); ap.add_argument("--out"); ap.add_argument("--tool"); ap.add_argument("--agent"); ap.add_argument("--first"); ap.add_argument("--last"); a = ap.parse_args()
+    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["fetch", "pack", "first", "second", "clock", "clock_late", "blend", "blend_late"]); ap.add_argument("--data", required=True); ap.add_argument("--keep", required=True); ap.add_argument("--out"); ap.add_argument("--tool"); ap.add_argument("--agent"); ap.add_argument("--first"); ap.add_argument("--last"); a = ap.parse_args()
     if a.stage == "fetch":
         fetch(a.data, a.keep, os.path.abspath(a.tool), a.agent, a.first, a.last)
     elif a.stage == "pack":
         ms, X, same = pack(a.data, a.keep, a.out); print(ms[0], ms[-1], len(ms)); [print(m, *(round(v, 3) for v in q)) for m, q in zip(ms, same)]
-    elif a.stage.startswith("clock"):
-        r = {a.stage: timed(a.data, a.out, a.keep, a.stage == "clock_late")}; merge(r); print(json.dumps(r, ensure_ascii=False, indent=1))
+    elif a.stage.startswith(("clock", "blend")):
+        r = {a.stage: (timed if a.stage.startswith("clock") else blend)(a.data, a.out, a.keep, a.stage.endswith("_late"))}; merge(r); print(json.dumps(r, ensure_ascii=False, indent=1))
     else:
         r = {"first": first(a.data, a.out, a.keep)} if a.stage == "first" else {"second": second(a.data, a.out, a.keep, json.load(open(f"{HERE}/results/win_rate_trades.json"))["first"]["verdict"]["judge"])}; merge(r); print(json.dumps(r, ensure_ascii=False, indent=1))
