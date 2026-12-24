@@ -5,6 +5,7 @@
 """
 import argparse, json
 from concurrent.futures import ProcessPoolExecutor
+from statistics import NormalDist
 import numpy as np, pandas as pd
 from numba import njit
 import forward_win as F, win_data as D, win_exam as X, win_rate as R
@@ -73,6 +74,22 @@ def exits(path, n=400_000):
     return out
 
 
+def bait(path, n=300_000):
+    """隨便抽股票，都可以做到九成幾勝率：賺少少就走，蝕了就一直持有。"""
+    z, r = np.load(f"{path}/base.npz"), np.load(f"{path}/rows.npz"); days, P, out = z["days"], [z[x].astype(np.float64) for x in ("AO", "AH", "AL", "AC")], {}
+    for name, (a, b) in {"2013 至 2020": (2013, 2020), "2021 至 2025": (2021, 2025)}.items():
+        k = np.flatnonzero((r["t"] >= edge(days, a)) & (r["t"] < min(edge(days, b + 1), len(days) - 253)) & r["full"]); k = np.sort(np.random.default_rng(5).choice(k, n, replace=False)); out[name] = []
+        for tp in (0, .01, .02, .05):
+            for hold in (20, 60, 250):
+                x, d = leave(r["t"][k], r["i"][k], *P, z["trade"], hold, float(tp), 0.); g = np.isfinite(x); x = x[g]; c = COST["ibkr2"]; out[name].append(dict(take=tp, longest=hold, days=float(d[g].mean()), win=float((x > 0).mean()), gross=float(x.mean()), loss=float(x[x <= 0].mean()), net_win=float((x > c).mean()), net=float(x.mean() - c)))
+    return out
+
+
+def needed(true, per_year=25):
+    """要多少宗交易，才有八成機會分辨到勝率 true 與 50%（單邊檢定，5% 誤判）。"""
+    z = NormalDist().inv_cdf; n = ((z(.95) * .5 + z(.8) * (true * (1 - true)) ** .5) / (true - .5)) ** 2; return dict(win=true, trades=round(n), years=n / per_year)
+
+
 def holding(path):
     """隨便買一隻成分股，持有不同日數的勝率。包括之後消失的公司，所以全部用收市價。"""
     z, r = np.load(f"{path}/base.npz"), np.load(f"{path}/rows.npz"); C = z["AC"].astype(float); days, out = z["days"], {}
@@ -105,12 +122,14 @@ if __name__ == "__main__":
     with ProcessPoolExecutor(3) as ex:
         s = [x for y in ex.map(single, [(a.data, f) for f in D.FEATURES]) for x in y]
     d = X.Desk(a.data, a.preds, 2026, SPANS); score = d.vote(X.SETS[v["members"]]); p = np.where(d.calm <= X.POOLS[v["pool"]], score, np.nan)
-    r = dict(cost=COST, single=s, link={h: link(d, score, h) for h in (5, 10, 20)}, exits=exits(a.data), holding=holding(a.data), steps=steps(d, v, p), money=money(d, p), peeked=peeked(a.data, a.preds, v)); json.dump(r, open(f"{X.HERE}/results/win_rate_lessons.json", "w"), ensure_ascii=False, indent=1)
+    r = dict(cost=COST, single=s, link={h: link(d, score, h) for h in (5, 10, 20)}, exits=exits(a.data), bait=bait(a.data), needed=[needed(x) for x in (.52, .55, .6)], holding=holding(a.data), steps=steps(d, v, p), money=money(d, p), peeked=peeked(a.data, a.preds, v)); json.dump(r, open(f"{X.HERE}/results/win_rate_lessons.json", "w"), ensure_ascii=False, indent=1)
     n = list(SPANS); q = pd.DataFrame([dict(name=x["name"], kind=x["kind"], side=x["side"], **{k: 100 * u[0] for k, u in x["spans"].items()}, **{f"勝率{k[:4]}": 100 * u[2] for k, u in x["spans"].items()}, t=x["t"]) for x in s if x["hold"] == 20]); q = q.loc[q.groupby("name")[n[0]].idxmax()].sort_values("t", ascending=False); print(q.round(2).to_string(index=False))
     print(pd.DataFrame({h: {k: f"{u['mean']:+.4f} (t {u['t']:.1f})" for k, u in x.items()} for h, x in r["link"].items()}).T.to_string())
     for k in n:
         print(k); print(pd.DataFrame(r["exits"][k]).round(4).to_string(index=False)); print(pd.DataFrame(r["holding"][k]).drop(columns="net_win").round(3).to_string(index=False))
-    show = lambda t, x: print(f"{t:28s}", " | ".join(f"毛勝 {100 * x[k]['gross_win']:.1f} 淨勝 {100 * x[k]['net_win']:.1f} 淨 {100 * x[k]['net']:+.2f}%" for k in n))
+    for k, x in r["bait"].items():
+        print(k); print(pd.DataFrame(x).round(4).to_string(index=False))
+    print(r["needed"]); show = lambda t, x: print(f"{t:28s}", " | ".join(f"毛勝 {100 * x[k]['gross_win']:.1f} 淨勝 {100 * x[k]['net_win']:.1f} 淨 {100 * x[k]['net']:+.2f}%" for k in n))
     [show(t, x) for t, x in r["steps"].items()]; [show(f"£{x['capital']} {x['k']} 注" if x["capital"] else f"免佣 {x['k']} 注", x) for x in r["money"]]
     for t, x in r["peeked"].items():
         print(t, {k: round(100 * x[k], 1) for k in ("total", "yearly", "drawdown", "gross_win", "net_win", "net")}, round(x["trades"]))
