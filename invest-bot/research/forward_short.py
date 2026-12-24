@@ -1,7 +1,7 @@
 """「低沽空版」的虛擬交易：假錢、真實市價。規則及登記見 WIN_RATE.md「低沽空版的虛擬交易」。
 
 做法：在標普 500 成分股較平穩的一半之中，撇除過去 15 日幾乎不動的，買過去 20 日場外沽空比例最低的 2 隻，次日開市買入，持有滿日數後在開市賣出。
-同一批買入會用兩種持有日數（60 日及 20 日）計算成績，並記下買入前標普 500 是否高於 200 日線，所以只需要一份紀錄就可以比較幾個版本。
+同一批買入會用兩種持有日數（60 日及 20 日）計算成績，並記下買入前標普 500 是否高於 200 日線，所以只需要一份紀錄就可以比較幾個版本。另有一個參考版本：盤中升 5% 就賣，否則持有滿 60 日。
 一個戶口每年只買賣幾次，次數太少，所以每個交易日都記錄一次當日會買的股票；另外記錄沽空比例最低的五分之一與全部成分股的分別，即是訊號本身。
 每次都由頭重新計算，不用保存狀態。這個程式不會連接券商，也不會落單。
 用法：python stocks_data.py --raw 全新資料夾 --out 任意名稱.npz --start 2025-01-01      下載最新股價
@@ -10,7 +10,7 @@
 """
 import argparse, datetime as dt, json, os
 import numpy as np
-import forward_win as F, win_data as D, win_filings as S, win_rate as R, win_short as H
+import forward_win as F, win_data as D, win_filings as S, win_rate as R, win_short as H, win_steady as Y
 
 HERE = os.path.dirname(os.path.abspath(__file__)); BACK = 20                        # 第一個訊號日之前要多少個交易日的沽空數據（連訊號日在內）
 
@@ -35,6 +35,16 @@ def shares(b, folder, first):
     return A
 
 
+def quick(b, t, i, hold, take, stake, cost):
+    """止賺參考版本：盤中升到 take 就賣出，否則持有滿 hold 日。傳回（未扣費回報, 扣費後回報, 持有日數, 是否已賣出）。"""
+    T = len(b.days); g, _, done = F.outcome(b, t, i, hold, stake, cost); g, held, sold = np.array(g, float), np.full(len(i), min(hold, T - t)), np.full(len(i), done)
+    for n, j in enumerate(i):
+        p = float(b.AO[t, j] if np.isfinite(b.AO[t, j]) else b.AC[t, j]); hit = Y.target(b, t, min(t + hold, T), j, p, take, 0)
+        if hit:
+            g[n], held[n], sold[n] = hit[1] / p - 1, hit[0] - t + 1, True
+    last = b.PX[np.minimum(t + held, T - 1), i]; return g, g - (F.fees(stake, stake / b.PX[t, i], *cost) + F.fees(stake * (1 + g), stake * (1 + g) / last, *cost)) / stake, held, sold
+
+
 def record(b, short, rule, start, capital):
     """逐日記錄。每宗都扣除買賣兩邊的收費，次日停牌的不買。訊號：沽空比例最低的五分之一減去全部成分股（未扣費，兩邊相同）。"""
     first, T = int(np.searchsorted(b.days, start)), len(b.days); s, moves = H.ratio(short, rule["days"], rule["need"]), H.moving(b.AC); calm = H.place(D.roll(b.R, 60).std().to_numpy(), b.full) <= .5; cost = R.costs(capital)["ibkr"]; stake = cost[1] / rule["k"]; rows, days, nxt = [], [], None
@@ -48,17 +58,22 @@ def record(b, short, rule, start, capital):
             g, n, done = F.outcome(b, d + 1, i, h, stake, cost); day[str(h)] = dict(done=done, low_fifth=float(g[on & low].mean()), everyone=float(g[on].mean()), low_win=float((g[on & low] > 0).mean()), everyone_win=float((g[on] > 0).mean()), pool=float(n[on & ok].mean()), pool_win=float((n[on & ok] > 0).mean()))
             for j, x in buy.items():
                 e = int(np.flatnonzero(i == j)[0]); x[str(h)] = dict(gross=float(g[e]), net=float(n[e]), done=done)
+        g, n, held, sold = quick(b, d + 1, i, rule["holds"][0], rule["take"], stake, cost); day["take"] = dict(done=day[str(rule["holds"][0])]["done"], pool=float(n[on & ok].mean()), pool_win=float((n[on & ok] > 0).mean()))
+        for j, x in buy.items():
+            e = int(np.flatnonzero(i == j)[0]); x["take"] = dict(gross=float(g[e]), net=float(n[e]), held=int(held[e]), sold=bool(sold[e]), done=day["take"]["done"])
         days.append(day); rows += buy.values()
     return rows, days, nxt
 
 
 def summary(rows, days, holds):
-    """每種持有日數各自計算，只計已滿日數的交易。signal：最低五分之一比全部成分股多賺多少；pool：同一範圍隨便買一隻的平均結果；up：只計標普 500 高於 200 日線的買入日。"""
+    """每種持有日數各自計算，只計已滿日數的交易。signal：最低五分之一比全部成分股多賺多少；pool：同一範圍隨便買一隻的平均結果；up：只計標普 500 高於 200 日線的買入日。
+    take：止賺參考版本。done 是整批已滿日數；先賣出的一定是賺錢的，所以未滿日數的批次一律不計入勝率。"""
     mean = lambda v: float(np.mean(v)) if len(v) else None; r = {}
     for h in map(str, holds):
         f, q = [x for x in rows if x[h]["done"]], [x[h] for x in days if x[h]["done"]]; u = [x[h]["net"] for x in f if x["up"]]
         r[h] = dict(finished=len(f), open=len(rows) - len(f), win=mean([x[h]["net"] > 0 for x in f]), net=mean([x[h]["net"] for x in f]), up_win=mean([v > 0 for v in u]), up_net=mean(u), signal=mean([x["low_fifth"] - x["everyone"] for x in q]), signal_win=mean([x["low_win"] - x["everyone_win"] for x in q]), pool=mean([x["pool"] for x in q]), pool_win=mean([x["pool_win"] for x in q]))
-    return r
+    f, q = [x["take"] for x in rows if x["take"]["done"]], [x["take"] for x in days if x["take"]["done"]]
+    r["take"] = dict(finished=len(f), open=len(rows) - len(f), win=mean([x["net"] > 0 for x in f]), net=mean([x["net"] for x in f]), held=mean([x["held"] for x in f]), pool=mean([x["pool"] for x in q]), pool_win=mean([x["pool_win"] for x in q])); return r
 
 
 if __name__ == "__main__":

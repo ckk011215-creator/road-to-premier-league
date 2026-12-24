@@ -172,6 +172,14 @@ class Whole(unittest.TestCase):
                     self.assertAlmostEqual(y["gross"], float(b.AO[t + h, i]) / float(b.AO[t, i]) - 1, places=9)
         s = Z.summary(rows, days, rule["holds"]); self.assertEqual(s["20"]["finished"] + s["20"]["open"], len(rows)); self.assertGreater(s["20"]["finished"], s["60"]["finished"]); self.assertLess(abs(s["20"]["signal"]), .02)                    # 隨機數據不應該有訊號
         only = [x["60"]["net"] for x in rows if x["60"]["done"] and x["up"]]; self.assertAlmostEqual(s["60"]["up_net"], float(np.mean(only))); empty = Z.summary([], [], rule["holds"]); self.assertIsNone(empty["60"]["win"]); self.assertEqual(empty["60"]["finished"], 0)
+        self.assertEqual(rule["take"], .05); done = [x["take"] for x in rows if x["take"]["done"]]; self.assertEqual(s["take"]["finished"], s["60"]["finished"]); self.assertAlmostEqual(s["take"]["win"], np.mean([x["net"] > 0 for x in done])); self.assertGreater(s["take"]["win"], s["60"]["win"]); self.assertTrue(any(x["take"]["sold"] and not x["take"]["done"] for x in rows))        # 已止賺但整批未滿日數的，不計入勝率
+        for x in rows:                                                                                                # 止賺參考版本：與逐日翻查最高價相同
+            t, i, y = at[x["bought"]], name[x["ticker"]], x["take"]; p = b.AO[t, i] if np.isfinite(b.AO[t, i]) else b.AC[t, i]; e = min(t + 60, T); reach = [d for d in range(t, e) if b.trade[d, i] and b.AH[d, i] >= p * 1.05]
+            if reach:
+                o = b.AO[reach[0], i]; self.assertTrue(y["sold"]); self.assertEqual(y["held"], reach[0] - t + 1); self.assertAlmostEqual(y["gross"], max(o / p if reach[0] > t and np.isfinite(o) else 1, 1.05) - 1, places=6)
+            else:
+                self.assertAlmostEqual(y["gross"], x["60"]["gross"], places=9); self.assertEqual(y["sold"], x["60"]["done"])
+            self.assertLess(y["net"], y["gross"])
         T = 880; part = D.prepare(cut(SimpleNamespace(**{k: getattr(b, k) for k in RAW}), T)); c = Z.record(part, S[:, :T], rule, start, 160.)[0]; self.assertEqual([(x["bought"], x["ticker"], x["up"]) for x in c], [(x["bought"], x["ticker"], x["up"]) for x in rows][:len(c)]); self.assertGreater(len(c), 80)
 
     def test_short_files_must_be_complete(self):
@@ -466,6 +474,11 @@ class Steady(unittest.TestCase):
                 e, g = same[q[0], q[2]]; self.assertEqual(q[1], e); self.assertAlmostEqual(q[3], g, places=9)
             early = [q for q in log if q[1] - q[0] < 60]; self.assertGreater(len(early), 5); self.assertFalse(any(x[2] == y[2] and x[0] < y[0] <= x[0] + 60 for x in log for y in log if x is not y)); self.assertTrue(all(q[3] >= take - 1e-9 or q[3] <= 1e-9 - cut for q in early if take and cut)); self.assertTrue(all(q[4] < q[3] for q in log))
         flat = SimpleNamespace(**vars(pn)); flat.AO, flat.AC, flat.AH, flat.AL = (np.full(pn.AC.shape, 10.) for _ in range(4)); flat.AH[105, :] = 12.; flat.AL[105, :] = 8.; self.assertEqual(Y.target(flat, 100, 160, 1, 10., .1, .1), (105, 9.)); self.assertEqual(Y.target(flat, 100, 160, 1, 10., .1, 0), (105, 11.)); self.assertIsNone(Y.target(flat, 106, 160, 1, 10., .1, .1)); flat.AO[105, :] = 11.5; self.assertEqual(Y.target(flat, 100, 160, 1, 10., .1, 0), (105, 11.5))              # 兩個價位都到：先止蝕；開市已越過：用開市價
+
+    def test_every_day_exits(self):
+        """逐宗核實：不設止賺止蝕時，與一般計法相同；有設時，與戶口模擬的同一宗相同。"""
+        pn = self.pn; y = D.forward(SimpleNamespace(AO=pn.AO, AC=pn.AC, trade=pn.trade, days=pn.days), 60); t = np.repeat(np.arange(100, 500, 7), 2); i = np.tile([1, 6], len(t) // 2); x = Y.outcomes(pn, t, i, 0, 0, .0085); self.assertTrue(np.allclose(x[:, 0], y[t, i] - .0085, atol=1e-6)); self.assertTrue((x[:, 1] == 60).all())
+        log = Y.ladder(pn, self.score, pn.full, None, 100, 0, False, take=.08, cut=.08)[1][:12]; x = Y.outcomes(pn, np.array([q[0] - 1 for q in log]), np.array([q[2] for q in log]), .08, .08, 0.); self.assertTrue(np.allclose(x[:, 0], [q[3] for q in log])); self.assertTrue(all(d == min(q[1] - q[0] + 1, 60) for d, q in zip(x[:, 1], log)))
 
     def test_surest(self):
         x = lambda win, year, down: dict(net_win=win, yearly=year, drawdown=down); old = {Y.PLAIN: x(.71, .18, -.23), "甲": x(.9, .1, -.2), "乙": x(.8, .13, -.235), "丙": x(.85, .15, -.25)}; self.assertEqual(Y.surest(old)["chosen"], "乙"); new = {Y.PLAIN: x(.63, .18, -.32), "乙": x(.67, .13, -.32)}

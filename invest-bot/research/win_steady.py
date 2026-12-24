@@ -5,6 +5,7 @@
       python win_steady.py calmer --data … --out … --span old 或 new                                第九輪：更平穩的股票、多一兩隻股票
       python win_steady.py safer  --data … --out … --span old 或 new                                第十輪：大市轉差時停買或離場
       python win_steady.py exits  --data … --out … --span old 或 new                                第十一輪：止賺及止蝕
+      python win_steady.py daily  --data … --out …                                                  核實第九、十一輪：每一個交易日都當作買入日
 """
 import argparse, fcntl, heapq, json, os, warnings
 import numpy as np, pandas as pd
@@ -130,6 +131,28 @@ def surest(old, new=None):
     return r
 
 
+def outcomes(pn, t, i, take, cut, cost, hold=HOLD):
+    """逐宗計算：t 日收市決定，次日開市買入 i，最多持有 hold 日。傳回（扣費後回報, 持有日數）。"""
+    r = np.empty((len(t), 2))
+    for n, (d, j) in enumerate(zip(t + 1, i)):
+        p = pn.AO[d, j] if np.isfinite(pn.AO[d, j]) else pn.AC[d, j]; e = d + hold; hit = target(pn, d, e, j, p, take, cut); r[n] = (hit[1] / p - 1 - cost, hit[0] - d + 1) if hit else ((pn.AO[e, j] if np.isfinite(pn.AO[e, j]) else pn.AC[e, j]) / p - 1 - cost, hold)
+    return r
+
+
+def daily(data, out):
+    """看過第九、十一輪結果之後的核實：每一個交易日都當作買入日，買賣宗數多很多，不受換股先後影響。
+    calm：平穩程度及隻數；exits：同一批買入，只改變賣出方法，所以可以逐宗比較。per_day：每宗平均除以平均持有日數（提早賣出可以早些再用資金）。"""
+    b = D.load(data); pn = R.Panel(data); s, moves, vol = H.ratio(np.load(f"{out}/short.npy").astype(float)), H.moving(b.AC), D.roll(b.R, 60).std().to_numpy(); q, y = H.place(vol, b.full), D.forward(b, HOLD).astype(float); spans = {"2009-09 至 2018-07": (H.FIRST, H.MIDDLE), "2018-08 至 2026": (H.MIDDLE, H.LAST)}
+    calm = {f"最平穩 {100 * c:.0f}%，{k} 隻": H.each_day(H.Group(b.days, b.full & moves & (q <= c), y, s, vol, moves, HOLD), k, R.round_trip(k, *R.costs()["ibkr"]), spans, HOLD) for c in CALM for k in SIZES}
+    g = H.Group(b.days, b.full & moves & (q <= .5), y, s, vol, moves, HOLD); t, i = g.pick(g.short, g.can, 2); ok = (np.bincount(t, minlength=len(b.days)) == 2)[t] & (g.can.sum(1) > 30)[t] & (b.days[t] >= H.FIRST); t, i = t[ok], i[ok]; cost = R.round_trip(2, *R.costs()["ibkr"]); base = outcomes(pn, t, i, 0, 0, cost); r = {}
+    for n, (take, cut) in ({PLAIN: (0, 0)} | EXITS).items():
+        x = outcomes(pn, t, i, take, cut, cost); r[n] = {}
+        for span, (a, c) in spans.items():
+            z = (b.days[t] >= a) & (b.days[t] < c); v, d = x[z, 0], x[z, 1]; gap = np.bincount(t[z], (v - base[z, 0]) / 2, len(b.days)); on = np.bincount(t[z], minlength=len(b.days)) > 0; gap = np.where(on, gap, np.nan)[(b.days >= a) & (b.days < c)]
+            r[n][span] = dict(net_win=float((v > 0).mean()), net=float(v.mean()), days=float(d.mean()), per_day=float(v.mean() / d.mean()), worst=float(np.quantile(v, .05)), change=float((v - base[z, 0]).mean()), change_t=H.apart(gap, HOLD), trades=int(z.sum()))
+    return dict(calm=calm, exits=r)
+
+
 def three(data, out):
     """第六輪：每一個交易日都當作買入日，比較兩個評分。"""
     p = T.Panel(data, out); b = D.load(data); low = B.short_items(p)["沽空比例（20 日）"]; both = T.three(p, low); good = p.full & np.isfinite(low) & np.isfinite(both); vol, moves = D.roll(b.R, 60).std().to_numpy(), H.moving(b.AC); can = (B.spread(b, p, np.ones(len(good)), good) == 1) & (H.place(vol, b.full) <= .5) & moves; y = D.forward(b, HOLD).astype(float); spans = {"2011-01 至 2018-07": ("2011-01-01", "2018-08-01"), "2018-08 至 2026": ("2018-08-30", "2027-01-01")}; r = {}
@@ -155,8 +178,14 @@ def merge(new):
 
 
 if __name__ == "__main__":
-    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["ladder", "three", "calmer", "safer", "exits"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--span", choices=["old", "new"], default="old"); a = ap.parse_args(); q = lambda x: f"{100 * x:.1f}%"
-    if a.stage != "three":
+    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["ladder", "three", "calmer", "safer", "exits", "daily"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--span", choices=["old", "new"], default="old"); a = ap.parse_args(); q = lambda x: f"{100 * x:.1f}%"
+    if a.stage == "daily":
+        x = daily(a.data, a.out); merge({"daily": x})
+        for n, u in x["calm"].items():
+            print(n, "；".join(f"{k} 勝率 {q(z['net_win'])}（平均 {q(z['pool_win'])}，t {z['win_t']:.2f}）每宗 {100 * z['net']:+.2f}%（{100 * z['pool_net']:+.2f}%，t {z['net_t']:.2f}）" for k, z in u.items()))
+        for n, u in x["exits"].items():
+            print(n, "；".join(f"{k} 勝率 {q(z['net_win'])} 每宗 {100 * z['net']:+.2f}%（改變 {100 * z['change']:+.2f}%，t {z['change_t']:.2f}）揸 {z['days']:.0f} 日，每日 {10000 * z['per_day']:.2f} 點子，最差 5% {q(z['worst'])}" for k, z in u.items()))
+    elif a.stage != "three":
         x = dict(ladder=rounds, calmer=calmer, safer=safer, exits=exits)[a.stage](a.data, a.out, a.span); v = merge({f"{a.stage}_{a.span}": x})[f"{a.stage}_verdict"]
         for n, u in x.items():
             print(n, {k: (q(z) if k != "trades" else round(z, 1)) for k, z in u.items()})
