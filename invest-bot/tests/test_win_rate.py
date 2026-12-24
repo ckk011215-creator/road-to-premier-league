@@ -19,6 +19,7 @@ try:
     import win_model as M
     import win_month as H
     import win_news as W
+    import win_public_ai as P
     import win_rate as R
 except ImportError:
     D = None
@@ -166,6 +167,25 @@ class News(unittest.TestCase):
 
     def test_only_reads_news_before_the_close(self):
         self.assertLess(max(int(h) for h in W.HOURS), 2000)       # 夏令時間美股 20:00（世界時間）收市
+
+
+@unittest.skipIf(D is None, "未安裝研究用套件")
+class PublicAI(unittest.TestCase):
+    def test_qlib_features(self):
+        """與按官方定義、用另一種方法計算的數字一致。"""
+        rng = np.random.default_rng(4); C = 50 * np.cumprod(1 + rng.normal(0, .02, (150, 2)), axis=0); H, L_, O = C * 1.01, C * .985, C * 1.002; V = rng.lognormal(10, .4, C.shape); d, j = 149, 1; x = P.alpha158(np.array([d]), np.array([j]), O, H, L_, C, V)[0]
+        o, h, l, c, v = (pd.Series(a[:, j]) for a in (O, H, L_, C, V)); at = lambda s: float(s.iloc[-1]); dc, dv = c.diff(), v.diff(); fit = lambda q: np.polyfit(np.arange(len(q)), q, 1); pv = (c / c.shift(1) - 1).abs() * v
+        want = {(0, 60): c.shift(60) / c, (2, 20): c.rolling(20).std() / c, (3, 10): c.rolling(10).apply(lambda q: fit(q)[0], raw=True) / c, (4, 30): c.rolling(30).apply(lambda q: np.corrcoef(np.arange(30), q)[0, 1] ** 2, raw=True), (5, 5): c.rolling(5).apply(lambda q: q[-1] - np.polyval(fit(q), 4), raw=True) / c, (8, 20): c.rolling(20).quantile(.8) / c, (10, 60): c.rolling(60).rank(pct=True), (12, 30): h.rolling(30).apply(lambda q: q.argmax() + 1, raw=True) / 30, (15, 20): c.rolling(20).corr(np.log(v + 1)), (16, 10): (c / c.shift(1)).rolling(10).corr(np.log(v / v.shift(1) + 1)), (22, 20): dc.rolling(20).sum() / dc.abs().rolling(20).sum(), (24, 30): v.rolling(30).std() / v, (25, 60): pv.rolling(60).std() / pv.rolling(60).mean(), (28, 10): dv.rolling(10).sum() / dv.abs().rolling(10).sum()}
+        self.assertAlmostEqual(float(x[0]), at((c - o) / o), places=6)
+        for (g, w), s in want.items():
+            self.assertAlmostEqual(float(x[12 + g * 5 + list(P.WINDOWS).index(w)]), at(s), places=5, msg=f"{g} {w}")
+
+    def test_features_ignore_later_days(self):
+        rng = np.random.default_rng(5); C = 50 * np.cumprod(1 + rng.normal(0, .02, (150, 1)), axis=0); V = rng.lognormal(10, .4, C.shape); one = np.array([0]); a = P.alpha158(np.array([100]), one, C, C * 1.01, C * .99, C, V); C[101:], V[101:] = 1, 1; np.testing.assert_array_equal(a, P.alpha158(np.array([100]), one, C, C * 1.01, C * .99, C, V))
+
+    def test_dropout_strategy(self):
+        rng = np.random.default_rng(6); C = 50 * np.cumprod(1 + rng.normal(0, .01, (60, 8)), axis=0); S = np.tile(np.arange(8.), (60, 1)); r, turn = P.dropout(S, C, 1, 59, 0., top=3, drop=1); self.assertEqual(turn, 0); self.assertAlmostEqual(float(np.prod(1 + r)), float((C[59, 5:] / C[1, 5:]).mean()), places=9)
+        self.assertAlmostEqual(P.dropout(S, C, 1, 59, .01, top=3, drop=1)[0][0] + 1, .99 * (r[0] + 1), places=9); S[30:] = -S[30:]; self.assertGreater(P.dropout(S, C, 1, 59, 0., top=3, drop=1)[1], 0)
 
 
 if __name__ == "__main__":

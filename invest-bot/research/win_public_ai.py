@@ -8,7 +8,10 @@
 """
 import argparse, json, os, time
 import numpy as np
-from numba import njit
+try:
+    from numba import njit
+except ImportError:                                                                             # Chronos-2 用另一個環境，不需要 numba
+    njit = lambda **k: lambda f: f
 
 HERE = os.path.dirname(os.path.abspath(__file__)); WINDOWS = np.array([5, 10, 20, 30, 60]); FIRST, LAST, TRAIN, CHECK = 2013, 2026, 7, 2          # 官方範例：訓練 7 年，再用 2 年決定何時停止訓練
 PARAMS = dict(objective="mse", colsample_bytree=.8879, learning_rate=.2, subsample=.8789, lambda_l1=205.6999, lambda_l2=580.9768, max_depth=8, num_leaves=210, verbose=-1)
@@ -66,8 +69,7 @@ def chronos(path, out, model, first, last, step, threads):
     from chronos import Chronos2Pipeline
     torch.set_num_threads(threads); f = Chronos2Pipeline.from_pretrained(model, device_map="cpu", dtype=torch.float32); z, t, i, _, _ = load(path); days = z["days"]; P = np.log(z["AC"].astype(np.float64)); start = np.searchsorted(t, np.arange(len(days) + 1)); rows = []
     for d in range(int(np.searchsorted(days, first)), int(np.searchsorted(days, last, side="right")), step):
-        k = np.arange(start[d], start[d + 1]); x = P[d - 255:d + 1][:, i[k]].T; q, m = f.predict_quantiles([torch.tensor(v, dtype=torch.float32) for v in x], prediction_length=20, quantile_levels=[.5], batch_size=256); q, m = np.stack([np.asarray(v).reshape(20, 1) for v in q]), np.stack([np.asarray(v).reshape(20) for v in m]); rows.append(np.column_stack([k, q[:, 9, 0] - x[:, -1], q[:, 19, 0] - x[:, -1], m[:, 19] - x[:, -1]]))
-    np.save(out, np.concatenate(rows))
+        k = np.arange(start[d], start[d + 1]); x = P[d - 255:d + 1][:, i[k]].T; q, m = f.predict_quantiles([torch.tensor(v, dtype=torch.float32) for v in x], prediction_length=20, quantile_levels=[.5], batch_size=256); q, m = np.stack([np.asarray(v).reshape(20, 1) for v in q]), np.stack([np.asarray(v).reshape(20) for v in m]); rows.append(np.column_stack([k, q[:, 9, 0] - x[:, -1], q[:, 19, 0] - x[:, -1], m[:, 19] - x[:, -1]])); np.save(out, np.concatenate(rows)); print(days[d], flush=True)      # 逐日儲存，中途停止也不會白做
 
 
 def dropout(S, C, first, last, cost, top=50, drop=5):
@@ -96,16 +98,25 @@ def score(path, q, c):
         for n, (a, b) in spans.items():
             v = x[(days >= a) & (days < b)]; v = v[np.isfinite(v)]; m, tv = newey(v, h); out[n] = dict(mean=float(m), t=float(tv), days=len(v))
         return out
+    def matched(p, y, spans, gap, k=2):                                                         # 評分最高的兩隻，與同一日波幅相近的股票比較（看過結果後才加上，只作解釋）
+        ok = np.isfinite(p) & np.isfinite(y) & full; vol = d.item("vol60"); at = np.flatnonzero(ok); s = np.searchsorted(t[at], np.arange(T + 1)); own, near = np.full(T, np.nan), np.full(T, np.nan); out = {}
+        for x in np.unique(t[at]):
+            m = at[s[x]:s[x + 1]]; b = m[np.argsort(-p[m], kind="stable")[:k]]; own[x] = y[b].mean(); near[x] = np.mean([y[m[(np.abs(vol[m] - vol[j]) < .03) & (m != j)]].mean() for j in b])
+        for n, (a, b) in spans.items():
+            v = np.isfinite(own) & np.isfinite(near) & (days >= a) & (days < b)
+            if v.sum() > 20:
+                out[n] = dict(days=int(v.sum()), own=float(own[v].mean()), near=float(near[v].mean()), t=float(newey(own[v] - near[v], gap)[1]))
+        return out
     full_spans = {n: (f"{a}-01-01", f"{b + 1}-01-01") for n, (a, b) in SPANS.items()}
     if q:
-        p = np.load(q); nxt = np.full(len(t), np.nan); s = t + 2 < T; nxt[s] = C[t[s] + 2, i[s]] / C[t[s] + 1, i[s]] - 1; G = np.full((T, C.shape[1]), np.nan); G[t, i] = np.where(full, p, np.nan); r["qlib"] = dict(link={"明日": link(p, nxt, 1, full_spans)} | {f"{h} 日": link(p, np.load(f"{path}/y{h}.npy").astype(float), h, full_spans) for h in (5, 20)}, top2=d.test(p), portfolio={})
+        p = np.load(q); nxt = np.full(len(t), np.nan); s = t + 2 < T; nxt[s] = C[t[s] + 2, i[s]] / C[t[s] + 1, i[s]] - 1; G = np.full((T, C.shape[1]), np.nan); G[t, i] = np.where(full, p, np.nan); r["qlib"] = dict(link={"明日": link(p, nxt, 1, full_spans)} | {f"{h} 日": link(p, np.load(f"{path}/y{h}.npy").astype(float), h, full_spans) for h in (5, 20)}, top2=d.test(p), matched=matched(p, np.load(f"{path}/y20.npy").astype(float), full_spans, 20), portfolio={})
         for n, (a, b) in SPANS.items():
-            first, last = int(np.searchsorted(year, a)), min(int(np.searchsorted(year, b + 1)), T - 1); even = np.array([np.nanmean(np.where(np.isfinite(G[x - 1]), C[x + 1] / C[x] - 1, np.nan)) for x in range(first, last)]); yearly = lambda v: float(np.prod(1 + v) ** (252 / len(v)) - 1); u = {}
+            first, last = max(int(np.searchsorted(year, a)), int(t[np.isfinite(p)].min()) + 1), min(int(np.searchsorted(year, b + 1)), T - 1); even = np.array([np.nanmean(np.where(np.isfinite(G[x - 1]), C[x + 1] / C[x] - 1, np.nan)) for x in range(first, last)]); yearly = lambda v: float(np.prod(1 + v) ** (252 / len(v)) - 1); u = {}
             for name, cost in (("不計收費", 0.), ("每邊 0.05%", .0005), ("每邊 0.10%", .001)):
                 v, turn = dropout(G, C, first, last, cost); u[name] = yearly(v)
             r["qlib"]["portfolio"][n] = u | dict(turnover=turn, equal=yearly(even), index=yearly(C[first + 1:last + 1, -1] / C[first:last, -1] - 1))
     if c:
-        w = np.concatenate([np.load(f) for f in c]); k = w[:, 0].astype(int); p = np.full(len(t), np.nan); p[k] = w[:, 3]; when = full_spans | {"推出之後（2025-11 起）": ("2025-11-01", "2027-01-01")}; y = np.load(f"{path}/y20.npy").astype(float); r["chronos"] = dict(link={"20 日": link(p, y, 1, when)}, top2=d.test(p), direction={})
+        w = np.concatenate([np.load(f) for f in c]); k = w[:, 0].astype(int); p = np.full(len(t), np.nan); p[k] = w[:, 3]; when = full_spans | {"推出之後（2025-11 起）": ("2025-11-01", "2027-01-01")}; y = np.load(f"{path}/y20.npy").astype(float); r["chronos"] = dict(link={"20 日": link(p, y, 1, when)}, top2=X.Desk(path, None, LAST, SPANS | {"推出之後（2025-11 起）": (2025, LAST)}).test(np.where(days[t] >= "2025-11-01", p, np.nan))["推出之後（2025-11 起）"], direction={}, matched=matched(p, y, when, 5)); r["chronos"]["top2"] = d.test(p) | {"推出之後（2025-11 起）": r["chronos"]["top2"]}
         for n, (a, b) in when.items():
             g = np.isfinite(p) & np.isfinite(y) & full & (days[t] >= a) & (days[t] < b); r["chronos"]["direction"][n] = dict(cases=int(g.sum()), right=float(((p[g] > 0) == (y[g] > 0)).mean()), says_up=float((p[g] > 0).mean()), up=float((y[g] > 0).mean()))
     return r
