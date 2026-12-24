@@ -61,6 +61,7 @@ class Sift(base.Sample):
 
     def test_measure_by_hand(self):
         flat = U.measure(np.linspace(1, 2, 300), np.ones(3), np.r_[np.full(50, 9.), np.linspace(1, 1.5, 300)]); self.assertEqual([flat[f"beat_{m}"] for m in ("1", "3", "6", "12")], [1.] * 4); down = U.measure(np.r_[np.ones(100), np.full(100, .5)], np.ones(1), np.ones(200)); self.assertEqual(down["beat_1"], 0); self.assertNotIn("beat_12", down); self.assertNotIn("beat_1", U.measure(np.ones(50), np.ones(1)))
+        x = U.later(np.linspace(1, 2, 800), np.ones(3), np.linspace(1, 1.5, 800)); self.assertEqual([x[k] for k in ("good_24", "good_36", "beat_1", "beat_36")], [1.] * 4); w = np.linspace(1, 2, 800); self.assertAlmostEqual(x["year_50"], np.median(w[252:] / w[:-252] - 1)); self.assertLess(x["year_10"], x["year_90"]); self.assertNotIn("year_10", U.later(np.ones(100), np.ones(1)))
         v = np.array([1., 1.5, .75, 2]); r = U.measure(v, np.array([.1, -.1, 0.])); self.assertAlmostEqual(r["yearly"], 2 ** 63 - 1); self.assertAlmostEqual(r["drawdown"], -.5); self.assertAlmostEqual(r["net_win"], 1 / 3); r = U.measure(np.linspace(1, 2, 300), np.ones(3)); self.assertEqual([r[f"good_{m}"] for m in ("1", "3", "6", "12")], [1.] * 4); q = U.middle([dict(yearly=k / 10, drawdown=-k / 10, net_win=.5) for k in range(11)]); self.assertAlmostEqual(q["yearly"], .5); self.assertAlmostEqual(q["low"], .1); self.assertAlmostEqual(q["high"], .9); self.assertAlmostEqual(q["deep"], -.9)
 
 

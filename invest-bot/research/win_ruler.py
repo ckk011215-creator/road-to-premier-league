@@ -3,6 +3,7 @@
       python win_ruler.py crash --data 資料夾 --out 資料夾 --span 2000 或 2008    兩次大跌市，用隨機評分
       python win_ruler.py luck  --data 資料夾 --out 資料夾 --span 四段任何一段       補充：每一個結果都用新的一套隨機評分
       python win_ruler.py more  --data 資料夾 --out 資料夾 --span old 或 new      補充：贏過大市的機會，以及每次兌換英鎊的收費
+      python win_ruler.py long  --data 資料夾 --out 資料夾 --span old、new 或 all  補充：一年之後的範圍，以及兩三年之後有賺的機會
 資料夾由 win_data.py 及 win_short.py 產生。結果寫入 results/win_rate_ruler.json，只有統計數字。"""
 import argparse, fcntl, itertools, json, os, warnings
 import numpy as np
@@ -32,18 +33,26 @@ def measure(v, net, m=None):
     return r | dict(yearly=float(v[-1] ** (252 / len(v)) - 1), drawdown=float((v / np.maximum.accumulate(v) - 1).min()), net_win=float((net > 0).mean()), **{f"good_{m}": float((v[d:] > v[:-d]).mean()) for m, d in SPANS.items() if len(v) > d})
 
 
+def later(v, net, m=None):
+    """measure 再加：兩年、三年之後有賺（及贏過指數）的機會，以及由任何一日開始，一年之後回報的第 10、50、90 百分位。"""
+    far = {k: d for k, d in dict(SPANS, **{"24": 504, "36": 756}).items() if len(v) > d}; r = measure(v, net) | {f"good_{k}": float((v[d:] > v[:-d]).mean()) for k, d in far.items()}
+    if m is not None:
+        w = m[-len(v):]; r |= {f"beat_{k}": float((v[d:] / v[:-d] > w[d:] / w[:-d]).mean()) for k, d in far.items()}
+    return r | ({f"year_{a}": float(np.quantile(v[252:] / v[:-252] - 1, a / 100)) for a in (10, 50, 90)} if len(v) > 252 else {})
+
+
 def middle(x):
     """全部結果的中位數；每年回報及最大跌幅另列第 10 至 90 百分位。"""
     q = lambda m, a: float(np.quantile([v[m] for v in x], a)); return {m: q(m, .5) for m in x[0]} | dict(count=len(x), low=q("yearly", .1), high=q("yearly", .9), deep=q("drawdown", .1))
 
 
-def every(pn, scores, can, first, way, fresh=None, index=None):
-    """scores：每個計算日數的評分及可以選的公司。傳回 {玩法: 全部結果}，十隻分開買會另加只投入部分資金的結果。fresh：由第幾個結果得出評分，代替 scores 的評分。index：指數，見 measure。"""
+def every(pn, scores, can, first, way, fresh=None, index=None, tell=measure):
+    """scores：每個計算日數的評分及可以選的公司。傳回 {玩法: 全部結果}，十隻分開買會另加只投入部分資金的結果。fresh：由第幾個結果得出評分，代替 scores 的評分。index：指數；tell：怎樣把一個戶口變成數字，見 measure 及 later。"""
     i0, r = int(np.searchsorted(pn.days, first)), {way: []} | ({n: [] for n in PART} if way == TEN else {})
     for m, (w, (s, ok), j) in enumerate(itertools.product(mixes(way), scores, STARTS)):
-        v, net = L.path(pn, s if fresh is None else fresh(m), can & ok, i0 + j, L.TEN if way == BASKET else L.PAIR, w); r[way].append(measure(v, net, index))
+        v, net = L.path(pn, s if fresh is None else fresh(m), can & ok, i0 + j, L.TEN if way == BASKET else L.PAIR, w); r[way].append(tell(v, net, index))
         for n, share in PART.items() if way == TEN else ():
-            r[n].append(measure(1 - share + share * v, net, index))
+            r[n].append(tell(1 - share + share * v, net, index))
     return r
 
 
@@ -89,6 +98,13 @@ def more(data, out, span):
     L.SIDE = FEES[KEEP]; return r
 
 
+def long(data, out, span):
+    first, until = (H.FIRST, H.LAST) if span == "all" else H.SPLIT[span]; pn = R.Panel(data, until); X = np.load(f"{out}/short.npy")[:, :pn.T].astype(float); can = B.fair(data)(pn); real = [(s, np.isfinite(s)) for s in (H.ratio(X, n, int(np.ceil(.75 * n))) for n in BACK)]; ok = np.logical_and.reduce([x[1] for x in real]); m, r = pn.AC[:, pn.spy].astype(float), {}
+    for q, way in enumerate(WAYS):
+        a = every(pn, real, can, first, way, index=m, tell=later); b = every(pn, [(None, ok)] * len(BACK), can, first, way, lambda k: np.random.default_rng([92, q, k]).random((pn.T, len(pn.names))), m, later); r |= {n: dict(own=middle(a[n]), random=middle(b[n])) for n in a}
+    a = int(np.searchsorted(pn.days, first)) - 1; x = later(m[a:] / m[a], np.ones(1)); x.pop("net_win"); return r | {B.MARKET: x}
+
+
 if __name__ == "__main__":
-    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["ways", "crash", "luck", "more"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--span", choices=list(S.CRASH), required=True); a = ap.parse_args()
-    r = crash(a.data, a.span) if a.stage == "crash" else dict(ways=ways, luck=chance, more=more)[a.stage](a.data, a.out, a.span); merge({f"{a.stage}_{a.span}": r}); print(json.dumps(r, ensure_ascii=False, indent=1))
+    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["ways", "crash", "luck", "more", "long"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--span", choices=[*S.CRASH, "all"], required=True); a = ap.parse_args()
+    r = crash(a.data, a.span) if a.stage == "crash" else dict(ways=ways, luck=chance, more=more, long=long)[a.stage](a.data, a.out, a.span); merge({f"{a.stage}_{a.span}": r}); print(json.dumps(r, ensure_ascii=False, indent=1))
