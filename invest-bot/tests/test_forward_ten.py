@@ -58,11 +58,43 @@ class Ten(base.Sample):
             v.append(cash + sum(q * b.AC[t, j] for (_, j), q in have.items()))
         h = r["half"][W.HALF][W.MAIN]; self.assertAlmostEqual(h["gain"], v[-1] - 1, places=6); w = np.r_[1., v]; self.assertAlmostEqual(h["drawdown"], (w / np.maximum.accumulate(w) - 1).min(), places=6); self.assertGreater(h["drawdown"], x["fees"][W.MAIN]["drawdown"])
 
+    def test_waiting_accounts_by_hand(self):
+        """丁、戊：用手逐日計一次。收市後決定賣不賣，下一個開市賣出，同一個開市再買排名最前、昨日收市時未持有的一隻。"""
+        b, r = self.small(); s, can = W.signal(b, self.S[:, :760]); o = lambda t, i: float(b.AO[t, i] if np.isfinite(b.AO[t, i]) else b.AC[t, i]); day = lambda t: str(b.days[t]); seen = set(); self.assertEqual(list(r["patient"]), list(W.LATER))
+        for (goal, hold, cap), x in zip(W.LATER.values(), r["patient"].values()):
+            for f, side in W.FEES.items():
+                have, cash, sold, v = {}, {k: .1 for k in range(10)}, [], []
+                for t in range(600, 760):
+                    taken = {i for i, _, _ in have.values()}
+                    for k in range(10):
+                        if t < 600 + 6 * k:
+                            continue
+                        if k in have:
+                            i, at, q = have[k]; net = b.AC[t - 1, i] * (1 - side) ** 2 / o(at, i) - 1; rich = goal is not None and net >= goal
+                            if not (rich or t - at >= cap or (t - at >= hold and net >= 0)):
+                                continue
+                            seen.add("賺夠" if rich and t - at < hold else "等過" if t - at > hold else "準時"); cash[k] = q * o(t, i) * (1 - side); sold.append((at, t, i, (1 - side) ** 2 * o(t, i) / o(at, i) - 1)); del have[k]
+                        z = np.where(can[t - 1], s[t - 1], np.inf); z[list(taken)] = np.inf; i = int(np.argmin(z)); self.assertTrue(b.trade[t, i] and b.last[i] >= 759); have[k] = (i, t, cash[k] * (1 - side) / o(t, i)); cash[k] = 0.; taken.add(i)
+                    v.append(sum(cash.values()) + sum(q * b.AC[t, i] for i, _, q in have.values()))
+                y, w, won, late = x["fees"][f], np.r_[1., v], sum(z[3] > 0 for z in sold), sum(760 - at > hold for _, at, _ in have.values()); self.assertEqual((y["sold"], y["late"]), (len(sold), late)); self.assertAlmostEqual(y["gain"], v[-1] - 1, places=6); self.assertAlmostEqual(y["drawdown"], (w / np.maximum.accumulate(w) - 1).min(), places=6); self.assertAlmostEqual(y["win"], won / len(sold)); self.assertAlmostEqual(y["strict"], won / (len(sold) + late)); self.assertAlmostEqual(y["net"], np.mean([z[3] for z in sold]), places=6)
+                if f == W.MAIN:
+                    self.assertEqual({(z["bought"], z["sold"], z["ticker"]) for z in x["trades"]}, {(day(a), day(e), str(b.names[i])) for a, e, i, _ in sold}); self.assertEqual({(z["bought"], z["ticker"]) for z in x["holding"]}, {(day(a), str(b.names[i])) for i, a, _ in have.values()})
+        self.assertEqual(seen, {"賺夠", "等過", "準時"})
+
+    def test_waiting_accounts_say_what_to_do_next(self):
+        """只有第 720 日或之前的資料時，之前的買賣不變；列出的下一個開市買賣，與之後真正發生的一樣。"""
+        full, part = self.small()[1]["patient"], self.small(720)[1]["patient"]; nxt = str(self.b.days[720]); some = 0
+        for n in W.LATER:
+            a, c = full[n], part[n]; key = lambda v: {(x["bought"], x["ticker"]) for x in v}; self.assertEqual([x for x in a["trades"] if x["sold"] < nxt], c["trades"]); self.assertEqual({x["ticker"] for x in a["trades"] if x["sold"] == nxt}, set(c["next"]["sell"])); self.assertEqual({i for d, i in key(a["trades"] + a["holding"]) if d == nxt}, set(c["next"]["buy"])); some += len(c["next"]["sell"])
+        self.assertGreater(some, 0)
+
     def test_before_the_first_day(self):
         """開始日之前，只列出第一個開市日要買的一隻。"""
         b, r = self.small(600); self.assertEqual(r["days"], 0); self.assertNotIn("market", r); s, can = W.signal(b, self.S[:, :600]); i = np.flatnonzero(can[-1]); best = str(b.names[i[np.argmin(s[-1, i])]])
         for v in r["ways"].values():
             self.assertEqual(v["next"], dict(sell=[], buy=[best])); self.assertEqual(v["trades"] + v["holding"], [])
+        for v in r["patient"].values():
+            self.assertEqual(v["next"], dict(sell=[], buy=[best])); self.assertEqual(v["trades"] + v["holding"], []); self.assertEqual(v["fees"][W.MAIN]["sold"], 0); self.assertNotIn("gain", v["fees"][W.MAIN])
 
 
 if __name__ == "__main__":
