@@ -44,6 +44,20 @@ class Ten(base.Sample):
             x, y = (v["fees"][f] for f in W.FEES); self.assertGreater(x["gain"], y["gain"]); self.assertEqual(x["sold"], len(v["trades"])); self.assertLessEqual(x["random"]["10"], x["random"]["90"]); self.assertEqual(len(v["holding"]) + len(v["next"]["buy"]), 10 + len(v["next"]["sell"])); self.assertEqual(set(r["verdict"][n]), {"回報高過隨機評分的中位數", "勝率高過隨機評分"})
         self.assertIsNone(self.small()[1]["verdict"])
 
+    def test_half_invested_account_follows_the_same_trades(self):
+        """丙：買賣與甲相同，每次買入用戶口總值的 5%。用手計一次。"""
+        b, r = self.small(); way = W.WAYS["甲：各持有 60 日"]; x = r["ways"]["甲：各持有 60 日"]; at = {str(d): k for k, d in enumerate(b.days)}; name = {str(n): i for i, n in enumerate(b.names)}; o = lambda t, i: b.AO[t, i] if np.isfinite(b.AO[t, i]) else b.AC[t, i]; cash, have, v = 1., {}, []
+        trades = [(at[q["bought"]], name[q["ticker"]], at[q["sold"]]) for q in x["trades"]] + [(at[q["bought"]], name[q["ticker"]], 9999) for q in x["holding"]]; self.assertTrue(all(b.last[i] >= 759 for _, i, _ in trades))
+        for t in range(600, 760):
+            for bought, i, sold in trades:
+                if sold == t:
+                    cash += have.pop((bought, i)) * o(t, i) * (1 - .0005)
+            for bought, i, _ in trades:
+                if bought == t:
+                    spend = min(cash, .05 * (cash + sum(q * o(t, j) for (_, j), q in have.items()))); cash -= spend; have[bought, i] = spend * (1 - .0005) / o(t, i)
+            v.append(cash + sum(q * b.AC[t, j] for (_, j), q in have.items()))
+        h = r["half"][W.HALF][W.MAIN]; self.assertAlmostEqual(h["gain"], v[-1] - 1, places=6); w = np.r_[1., v]; self.assertAlmostEqual(h["drawdown"], (w / np.maximum.accumulate(w) - 1).min(), places=6); self.assertGreater(h["drawdown"], x["fees"][W.MAIN]["drawdown"])
+
     def test_before_the_first_day(self):
         """開始日之前，只列出第一個開市日要買的一隻。"""
         b, r = self.small(600); self.assertEqual(r["days"], 0); self.assertNotIn("market", r); s, can = W.signal(b, self.S[:, :600]); i = np.flatnonzero(can[-1]); best = str(b.names[i[np.argmin(s[-1, i])]])

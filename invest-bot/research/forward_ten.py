@@ -3,6 +3,7 @@
 揀股與低沽空版（forward_short.py）完全相同：標普 500 成分股較平穩的一半之中，撇除幾乎不動的，買過去 20 日場外沽空比例最低而未持有的一隻。
 資金分為 10 份，每隔幾個交易日用一份在開市時買入；持有滿日數後在開市時賣出，同一個開市再買下一隻。昨日收市時仍持有的（包括當日期滿的一隻）不會再買。
 對照：同一批可以選的公司、同樣做法的 200 套隨機評分，以及標準普爾 500 指數（連股息）。
+另有「丙」：買賣與甲完全相同，但每次買入只用戶口總值的 5%，即約一半資金（第九十八輪的做法），只作記錄。
 每次都由頭重新計算，不用保存狀態。這個程式不會連接券商，也不會落單。
 用法：python stocks_data.py --raw 全新資料夾 --out 任意名稱.npz --start 2025-01-01      下載最新股價
       python win_data.py --raw 同一資料夾 --out 資料夾 --start 2018-06-01
@@ -11,9 +12,10 @@
 import argparse, datetime as dt, json
 from types import SimpleNamespace
 import numpy as np
-import forward_short as F, win_data as D, win_rate as R, win_short as H, win_steady as Y
+import forward_short as F, win_data as D, win_rate as R, win_share as P, win_short as H, win_steady as Y
 
 START, JUDGE, K, SETS, BACK = "2026-12-28", "2027-12-28", 10, 200, 20; WAYS = {"甲：各持有 60 日": dict(hold=60, step=6), "乙：短炒版，各持有 20 日": dict(hold=20, step=2)}
+HALF, PART = "丙：甲的買賣，但每次買入只用戶口總值的 5%", .5
 MAIN = "每邊 0.05%"; FEES = {MAIN: .0005, "每邊 0.20%": .002}                                                    # 戶口保留美元；每次兌換英鎊
 
 
@@ -51,9 +53,11 @@ def tell(b, short, start=START, sets=SETS, judge=JUDGE):
             if len(v):
                 end = np.array([q[0][-1] - 1 for q in x]); w = [win(q[1]) for q in x if q[1]]; r[f] |= dict(gain=float(v[-1] - 1), drawdown=fall(v), random={f"{a:g}": float(np.quantile(end, a / 100)) for a in (10, 50, 90)}, above=float((end < v[-1] - 1).mean()), random_win=float(np.mean(w)) if w else None)
         out[n] = dict(fees=r, trades=[dict(bought=day(a), sold=day(e), ticker=name(i), gross=float(g)) for a, e, i, g, _ in sold], holding=[dict(bought=day(a), ticker=name(i), gross=float(b.AC[-1, i] / (b.AO[a, i] if np.isfinite(b.AO[a, i]) else b.AC[a, i]) - 1)) for a, _, i, _, _ in have], next=dict(sell=[name(x[2]) for x in have if x[1] == T], buy=[name(x[2]) for x in nxt]))
+    if T > i0:
+        way = WAYS["甲：各持有 60 日"]; more = way["hold"] + 5; pn = longer(b, more); deals = P.plan(pn, np.r_[s, np.full((more, s.shape[1]), np.nan)], np.r_[can, np.zeros((more, can.shape[1]), bool)], i0, way["step"], K, way["hold"]); half = {f: (lambda v: dict(gain=float(v[-1] - 1), drawdown=fall(v)))(P.account(pn, deals, i0, PART, K, side)[:T - i0]) for f, side in FEES.items()}
     q = np.flatnonzero(can[-1]); r = dict(start=start, days=T - i0, ways=out, lowest=[name(i) for i in q[np.argsort(s[-1, q], kind="stable")[:K + 2]]])
     if T > i0:
-        p = float(b.AO[i0, b.spy]) if np.isfinite(b.AO[i0, b.spy]) else m[i0]; r["market"] = dict(gain=float(m[-1] / p - 1), drawdown=fall(m[i0:] / p))
+        p = float(b.AO[i0, b.spy]) if np.isfinite(b.AO[i0, b.spy]) else m[i0]; r["market"] = dict(gain=float(m[-1] / p - 1), drawdown=fall(m[i0:] / p)); r["half"] = {HALF: half}
     return r | dict(verdict=verdict(out) if day(-1) >= judge else None)
 
 
