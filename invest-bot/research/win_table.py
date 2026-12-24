@@ -32,13 +32,17 @@ def marks(days, begin, step=STEP):
     return np.arange(begin, len(days), step)
 
 
-def score(z, make, seed, tell=None):
-    """傳回逐格評分，只有評分日有數字。make()：傳回一個有 fit 及 predict 的模型。"""
+def score(z, make, seed, tell=None, keep=None):
+    """傳回逐格評分，只有評分日有數字。make()：傳回一個有 fit 及 predict 的模型。keep：每半年的評分存放在這裏，中途停了可以接着做。"""
     t, y, X, r, h = z["t"], z["y"], z["X"], np.full(len(z["t"]), np.nan, np.float32), halves(z["days"]); on = np.isin(t, marks(z["days"], h[0][0]))
     for a, b in h:
-        k, q = examples(t, y, a, seed), np.flatnonzero(on & (t >= a) & (t < b)); t0 = time.time()
+        k, q, p = examples(t, y, a, seed), np.flatnonzero(on & (t >= a) & (t < b)), f"{keep}/part_{seed}_{a}.npy"; t0 = time.time()
+        if keep and os.path.exists(p):
+            r[q] = np.load(p); continue
         if len(q):
             m = make(); m.fit(X[k], y[k]); r[q] = m.predict(X[q])
+        if keep:
+            np.save(f"{p}.tmp.npy", r[q]); os.replace(f"{p}.tmp.npy", p)
         if tell:
             tell(a, len(k), len(q), time.time() - t0)
     return r
@@ -79,6 +83,6 @@ if __name__ == "__main__":
         import torch
         from tabpfn import TabPFNRegressor
         torch.set_num_threads(a.threads); make = lambda: TabPFNRegressor(model_path=a.model, n_estimators=1, device="cpu", ignore_pretraining_limits=True, random_state=a.seed)
-        np.save(f"{a.keep}/score_{a.seed}.npy", score(np.load(f"{a.keep}/table.npz"), make, a.seed, lambda d, k, q, s: print(a.seed, d, k, q, round(s), "秒", flush=True)))
+        np.save(f"{a.keep}/score_{a.seed}.npy", score(np.load(f"{a.keep}/table.npz"), make, a.seed, lambda d, k, q, s: print(a.seed, d, k, q, round(s), "秒", flush=True), a.keep))
     else:
         r = judge(a.data, a.out, a.keep); json.dump(r, open(f"{HERE}/results/win_rate_table.json", "w"), ensure_ascii=False, indent=1); print(json.dumps(r, ensure_ascii=False, indent=1))
