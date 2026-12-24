@@ -3,7 +3,8 @@
 模型在 START 之前已經定案，之後的市場數據從未用過，所以這是唯一乾淨的考驗。
 每次都由第一日重新行起，不用保存狀態。策略設定一改，這份紀錄便不再有效，所以程式會拒絕執行。
 
-用法：python forward_test.py --data DIR --out paper.json
+用法：先用 fetch_data.py --etf-only --raw 全新資料夾 --out DIR 取得最新價格，再執行
+      python forward_test.py --data DIR --out paper.json
 """
 import argparse, csv, datetime as dt, hashlib, json, os, sys
 

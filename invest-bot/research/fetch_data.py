@@ -5,7 +5,8 @@ Sources
   * BTC/ETH daily bars: Binance public archive (S3) from 2017-08-17, Coin Metrics community data before that
   * S&P 500 dividends (Shiller): github.com/datasets/s-and-p-500
 
-Raw files are downloaded into data/raw and are not committed. Usage: python fetch_data.py [--raw DIR] [--out DIR]
+Raw files are downloaded into data/raw and are not committed. Usage: python fetch_data.py [--raw DIR] [--out DIR] [--etf-only]
+Files already in the raw folder are not downloaded again, so give a new folder to get fresh prices.
 """
 import argparse, csv, io, os, re, subprocess, sys, zipfile, datetime as dt
 from concurrent.futures import ThreadPoolExecutor
@@ -35,9 +36,9 @@ def get(url, tries=3):
                 raise
 
 
-def download(raw):
+def download(raw, names=FILES):
     os.makedirs(raw, exist_ok=True)
-    todo = [(n, u) for n, u in FILES.items() if not os.path.exists(f"{raw}/{n}")]
+    todo = [(n, FILES[n]) for n in names if not os.path.exists(f"{raw}/{n}")]
     def one(nu):
         data = get(nu[1])
         with open(f"{raw}/{nu[0]}", "wb") as f:
@@ -87,7 +88,7 @@ def bond_tr(y):
     return (price - 1 + y0 * days / 365.25).rename("UST10")
 
 
-def build(raw, out):
+def build(raw, out, etf_only=False):
     os.makedirs(out, exist_ok=True)
     idx = pd.read_csv(f"{raw}/index_history.csv", parse_dates=["Date"], index_col="Date")
     px = pd.read_parquet(f"{raw}/prices.parquet")
@@ -99,6 +100,8 @@ def build(raw, out):
         return ((tb.reindex(index, method="ffill").shift(1).bfill() / 100 - 0.001).clip(lower=0) * d / 365.25).rename("CASH")
     etf = px.loc[days, ETFS].astype(float)
     pd.concat([etf, cash(days)], axis=1).to_csv(f"{out}/etf.csv", index_label="date", float_format="%.8g")
+    if etf_only:
+        return print("built etf.csv up to", days[-1].date())
     # long US history: S&P 500 total return (Shiller dividends before 1988) and a synthetic 10-year Treasury
     sh = pd.read_csv(f"{raw}/shiller.csv", parse_dates=["Date"], index_col="Date")
     dy = (sh["Dividend"].astype(float) / sh["SP500"].astype(float)).dropna()
@@ -130,4 +133,6 @@ def build(raw, out):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("--raw", default="data/raw"); ap.add_argument("--out", default="data")
-    a = ap.parse_args(); download(a.raw); build(a.raw, a.out)
+    ap.add_argument("--etf-only", action="store_true", help="only etf.csv, which is all the forward test needs")
+    a = ap.parse_args()
+    download(a.raw, ["index_history.csv", "prices.parquet"] if a.etf_only else FILES); build(a.raw, a.out, a.etf_only)
