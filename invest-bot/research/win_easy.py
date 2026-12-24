@@ -2,6 +2,7 @@
 用法：python win_easy.py low  --data 資料夾 --out 資料夾                      第七十五輪
       python win_easy.py rise --data 資料夾                                  第七十六輪，只作描述
       python win_easy.py lazy --data 資料夾 --out 資料夾 --span old 或 new      第七十七輪，只作描述
+      python win_easy.py luck --data 資料夾 --out 資料夾 --span old 或 new      第七十七輪的補充：純粹運氣的範圍
 資料夾由 win_data.py 及 win_short.py 產生。結果寫入 results/win_rate_easy.json，只有統計數字。"""
 import argparse, fcntl, json, os, warnings
 from concurrent.futures import ThreadPoolExecutor
@@ -102,6 +103,15 @@ def lazy(data, out, span):
     return r | {MARKET: Y.index(pn, first)}
 
 
+def fortune(data, out, span, seeds=60, shifts=6):
+    """看過第七十七輪結果之後補充：同一範圍隨便買，不同隻數的一籃，純粹因為運氣，每年回報及最大跌幅可以相差多少。每個隨機組合由 shifts 個相鄰日子開始，取平均。"""
+    first, until = H.SPLIT[span]; pn, _, can = B.prepare(data, out, until); r = {}
+    with ThreadPoolExecutor(3) as pool:
+        for k in SIZES:
+            x = list(pool.map(lambda q: G.account(pn, np.random.default_rng(q).random(can.shape), can, first, shifts, goal=GOAL, k=k, side=SIDE), range(seeds))); r[f"{k} 隻"] = {m: [float(np.quantile([v[m] for v in x], z)) for z in (.1, .5, .9)] for m in ("yearly", "drawdown", "net_win", "good_year")}
+    return r
+
+
 if __name__ == "__main__":
-    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["low", "rise", "lazy"]); ap.add_argument("--data", required=True); ap.add_argument("--out"); ap.add_argument("--span", choices=["old", "new"], default="old"); a = ap.parse_args()
-    r = {"low": low(N.Pool(a.data, a.out, fix=B.whole))} if a.stage == "low" else {"rise": rise(a.data)} if a.stage == "rise" else {f"lazy_{a.span}": lazy(a.data, a.out, a.span)}; merge(r); print(json.dumps(r, ensure_ascii=False, indent=1))
+    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["low", "rise", "lazy", "luck"]); ap.add_argument("--data", required=True); ap.add_argument("--out"); ap.add_argument("--span", choices=["old", "new"], default="old"); a = ap.parse_args()
+    r = {"low": low(N.Pool(a.data, a.out, fix=B.whole))} if a.stage == "low" else {"rise": rise(a.data)} if a.stage == "rise" else {f"{a.stage}_{a.span}": (lazy if a.stage == "lazy" else fortune)(a.data, a.out, a.span)}; merge(r); print(json.dumps(r, ensure_ascii=False, indent=1))
