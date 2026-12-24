@@ -58,11 +58,11 @@ def ladder(pn, score, can, kind, start, step=0, spread=False, k=2, hold=HOLD, ca
     return V.sum(0), log
 
 
-def look(pn, score, can, kind, first, step, spread, shifts=SHIFTS, k=2, **alarm):
-    """由 shifts 個相鄰的日子分別開始。全部由最後一注買入那日起計，所以沒有買齊之前的日子不計。"""
+def look(pn, score, can, kind, first, step, spread, shifts=SHIFTS, k=2, idle=0., **alarm):
+    """由 shifts 個相鄰的日子分別開始。全部由最後一注買入那日起計，所以沒有買齊之前的日子不計。idle：一直沒有投入的現金（美元），不計利息。"""
     i0 = int(np.searchsorted(pn.days, first)); r = []; ready = max(step * (k - 1) - 1, 0)
     for j in range(shifts):
-        v, log = ladder(pn, score, can, kind, i0 + j, step, spread, k, **alarm); v = v[ready:] / v[ready]; w = np.array([x[4] for x in log]); year = v[252:] / v[:-252] - 1; r.append(dict(total=v[-1] - 1, yearly=v[-1] ** (252 / len(v)) - 1, drawdown=(v / np.maximum.accumulate(v) - 1).min(), net_win=(w > 0).mean(), net=w.mean(), trades=len(w), good_month=(v[21:] > v[:-21]).mean(), good_quarter=(v[60:] > v[:-60]).mean(), good_year=(year > 0).mean(), bad_year=np.quantile(year, .1)))
+        v, log = ladder(pn, score, can, kind, i0 + j, step, spread, k, **alarm); v = (v[ready:] + idle) / (v[ready] + idle); w = np.array([x[4] for x in log]); year = v[252:] / v[:-252] - 1; r.append(dict(total=v[-1] - 1, yearly=v[-1] ** (252 / len(v)) - 1, drawdown=(v / np.maximum.accumulate(v) - 1).min(), net_win=(w > 0).mean(), net=w.mean(), trades=len(w), good_month=(v[21:] > v[:-21]).mean(), good_quarter=(v[60:] > v[:-60]).mean(), good_year=(year > 0).mean(), bad_year=np.quantile(year, .1)))
     return {m: float(np.mean([x[m] for x in r])) for m in r[0]} | dict(worst_tenth=float(np.quantile([x["total"] for x in r], .1)), best_tenth=float(np.quantile([x["total"] for x in r], .9)), worst_drawdown=float(min(x["drawdown"] for x in r)))
 
 
@@ -70,9 +70,12 @@ def prepare(data, out, until=None, calm=.5):
     pn = R.Panel(data, until); s = H.ratio(np.load(f"{out}/short.npy")[:, :pn.T].astype(float)); return pn, s, pn.full & np.isfinite(s) & H.moving(pn.AC) & (pn.grid(np.load(f"{data}/r_vol60.npy").astype(float)) <= calm)
 
 
+def index(pn, first):
+    m = pn.AC[int(np.searchsorted(pn.days, first)) - 1:, pn.spy]; m = m / m[0]; y = m[252:] / m[:-252] - 1; return dict(yearly=float(m[-1] ** (252 / (len(m) - 1)) - 1), drawdown=float((m / np.maximum.accumulate(m) - 1).min()), good_month=float((m[21:] > m[:-21]).mean()), good_year=float((y > 0).mean()), bad_year=float(np.quantile(y, .1)))
+
+
 def rounds(data, out, span):
-    first, until = H.SPLIT[span]; pn, s, can = prepare(data, out, until); kind = T.industry(T.Panel(data, out)); r = {n: look(pn, s, can, kind, first, *w) for n, w in WAYS.items()}; m = pn.AC[int(np.searchsorted(pn.days, first)) - 1:, pn.spy]; m = m / m[0]; y = m[252:] / m[:-252] - 1
-    return r | {"標普 500 指數（比較）": dict(yearly=float(m[-1] ** (252 / (len(m) - 1)) - 1), drawdown=float((m / np.maximum.accumulate(m) - 1).min()), good_year=float((y > 0).mean()), bad_year=float(np.quantile(y, .1)))}
+    first, until = H.SPLIT[span]; pn, s, can = prepare(data, out, until); kind = T.industry(T.Panel(data, out)); return {n: look(pn, s, can, kind, first, *w) for n, w in WAYS.items()} | {"標普 500 指數（比較）": index(pn, first)}
 
 
 def choose(old, new=None):

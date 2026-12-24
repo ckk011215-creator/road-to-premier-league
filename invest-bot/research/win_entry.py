@@ -63,13 +63,18 @@ def versions(p, can):
     gap, z = own(p.S, p.short); can = can & np.isfinite(gap) & np.isfinite(z) & np.isfinite(p.short); return can, {NOW: p.short} | dict(zip(OTHERS, (gap, z, 1 - (H.place(-p.short, can) + H.place(-gap, can)) / 2)))
 
 
-def compared(p):
-    can, X = versions(p, p.can); r = {}
+def table(p, can, X, spans):
+    """每種資料：最低五分之一的額外回報，以及每次買最低 2 隻，持有 20 日及 60 日。全部用同一批公司。"""
+    r = {}
     for n, s in X.items():
         r[n] = {}
         for h in (20, 60):
-            g = p.group(h, can, s); d = g.gap(); r[n][f"持有 {h} 日"] = dict(fifth={k: dict(extra=float(np.nanmean(d[z])), t=H.apart(d[z], h)) for k, z in N.inside(p.b.days, OWN).items()}, two=H.each_day(g, 2, N.COST, OWN, h))
-    return r | dict(verdict=unusual(r))
+            g = p.group(h, can, s); d = g.gap(); r[n][f"持有 {h} 日"] = dict(fifth={k: dict(extra=float(np.nanmean(d[z])), t=H.apart(d[z], h)) for k, z in N.inside(p.b.days, spans).items()}, two=H.each_day(g, 2, N.COST, spans, h))
+    return r
+
+
+def compared(p):
+    r = table(p, *versions(p, p.can), OWN); return r | dict(verdict=unusual(r))
 
 
 def unusual(r):
@@ -110,7 +115,7 @@ def cheapest(x):
 # ---------------------------------------------------------------- 第二十二輪
 
 def touch(b, t, i, take, hold):
-    """t 日收市決定，次日開市買入，盤中升到 take 就賣，否則持有滿 hold 日後在開市賣。與 win_steady.outcomes 相同，但一次過計算。傳回（未扣費回報, 持有日數）。"""
+    """t 日收市決定，次日開市買入，盤中升到 take（可以每宗不同）就賣，否則持有滿 hold 日後在開市賣。與 win_steady.outcomes 相同，但一次過計算。傳回（未扣費回報, 持有日數）。"""
     d = t + 1; p = price(b, d, i); goal = p * (1 + take); out, held, wait = price(b, d + hold, i), np.full(len(t), hold), np.ones(len(t), bool)
     for x in range(hold):
         hit = wait & b.trade[d + x, i] & (b.AH[d + x, i] >= goal); o = b.AO[d + x, i]; out = np.where(hit, np.maximum(np.where(np.isfinite(o) & (x > 0), o, p), goal), out); held = np.where(hit, x + 1, held); wait &= ~hit

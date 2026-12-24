@@ -1,4 +1,4 @@
-"""第十二至二十五輪改進的測試：不偷看未來、買賣日子及公布時間正確、判斷規則與登記相同。需要 research/requirements.txt 的套件；沒有安裝就略過。"""
+"""第十二至二十九輪改進的測試：不偷看未來、買賣日子及公布時間正確、判斷規則與登記相同。需要 research/requirements.txt 的套件；沒有安裝就略過。"""
 import gzip, json, os, sys, tempfile, unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -15,6 +15,7 @@ if D is not None:
     import win_rate as R
     import win_short as K
     import win_steady as Y
+    import win_timing as W
 
 
 class Sample(unittest.TestCase):
@@ -218,6 +219,44 @@ class Entry(Sample):
         q = lambda w, n, pw=.5, pn=0: {k: dict(net_win=w, net=n, pool_win=pw, pool_net=pn) for k in (X.OLD, X.NEW)}; self.assertTrue(E.useful(q(.6, .001))["passed"]); self.assertEqual([E.useful(x)["passed"] for x in (q(.59, .01), q(.7, 0), q(.7, .01, .7), q(.7, .01, .5, .01), q(.7, .01) | {X.OLD: dict(net_win=.59, net=.1, pool_win=0, pool_net=0)})], [False] * 5)
         m = lambda first, n, w, low: dict(everyone={E.FIRST: dict(net=first, net_win=.5)} | {k: dict(net=n, net_win=w) for k in X.TWO}, low={k: dict(net=low) for k in X.TWO}); z = {E.ANY: m(.01, .01, .55, .01)}; names = list(E.TURNS); r = E.turning(z | {names[0]: m(.02, .0121, .571, .011), names[1]: m(.015, .1, .9, .1), names[2]: m(0, .1, .9, .1)}); self.assertEqual((r["chosen"], r["result"]), (names[0], "有改善，值得用新數據驗證")); self.assertEqual([E.turning(z | {n: x for n in names})["result"] for x in (m(.02, .0119, .6, .02), m(.02, .02, .569, .02), m(.02, .02, .6, .01))], ["保留現有做法"] * 3)
         u = lambda d, y, g: dict(drawdown=d, yearly=y, good_year=g); n = list(E.SIZES); every = {x: u(-.33, .1, .9) for x in n}; old = every | {X.NOW: u(-.33, .1, .75), n[1]: u(-.29, .095, .8), n[2]: u(-.25, .08, .95)}; self.assertEqual(E.spread(old)["chosen"], n[1]); r = E.spread(old, {X.NOW: u(-.33, .1, .75), n[1]: u(-.299, .091, .75)}); self.assertEqual(r["result"], "有改善，值得用新數據驗證"); self.assertEqual([E.spread(old, {X.NOW: u(-.33, .1, .75), n[1]: x})["result"] for x in (u(-.31, .1, .8), u(-.2, .1, .74), u(-.2, .08, .8))], ["保留現有做法"] * 3); self.assertIsNone(E.spread(every | {X.NOW: u(-.33, .1, .75)})["chosen"])
+
+
+@unittest.skipIf(D is None, "未安裝研究用套件")
+class Timing(Sample):
+    """第二十六至二十九輪。"""
+    def test_three_ways_to_measure_the_ratio(self):
+        p, b = self.pool(), self.b; rng = np.random.default_rng(9); traits = [np.where(b.full, rng.random(b.full.shape), np.nan) for _ in range(2)]; x = W.measures(p.S, p.short, traits, b.full); d, j = 500, 11; one = p.S[0][d - 19:d + 1, j] / p.S[1][d - 19:d + 1, j]; self.assertAlmostEqual(x["每日相等"][d, j], one.mean()); self.assertAlmostEqual(x["每日中位數"][d, j], np.median(one))
+        m = b.full[d] & np.isfinite(x["扣除公司特性"][d]); self.assertGreater(m.sum(), 100); left = x["扣除公司特性"][d, m]; self.assertAlmostEqual(left.mean(), 0); self.assertTrue(all(abs(np.corrcoef(left, t[d, m])[0, 1]) < 1e-8 for t in traits)); biased = p.short + 3 * np.nan_to_num(traits[0]); np.testing.assert_allclose(W.plain(biased, traits, b.full)[d, m], left, atol=1e-9)                       # 加入純粹來自公司特性的部分，結果不變
+        part = W.measures(p.S[:, :501], p.short[:501], [t[:501] for t in traits], b.full[:501])
+        for n in x:
+            np.testing.assert_allclose(part[n], x[n][:501])
+
+    def test_buying_moments_only_use_the_past(self):
+        rng = np.random.default_rng(3); days = pd.bdate_range("2014-01-01", periods=900).strftime("%Y-%m-%d").to_numpy(str); close = 100 * np.cumprod(1 + rng.normal(0, .012, 900)); g, known = W.moments(days, close); h, k = W.moments(days[:700], close[:700]); self.assertFalse(known[:249].any()); self.assertTrue(known[249:].all())
+        for n in g:
+            np.testing.assert_array_equal(h[n][:699], g[n][:699])
+        for t in (400, 555, 690):
+            self.assertEqual(g["大市跌了 5%"][t], close[t] <= close[t - 249:t + 1].max() * .95); self.assertEqual(g["大市剛回落"][t], close[t] < close[t - 5]); self.assertEqual(g["冬季"][t], days[t + 1][5:7] in ("11", "12", "01"))
+        self.assertTrue(all(0 < v[known].mean() < 1 for v in g.values()))
+
+    def test_profit_target_can_follow_each_share(self):
+        b = self.b; pn = SimpleNamespace(AO=b.AO, AC=b.AC, AH=b.AH, AL=b.AL, trade=b.trade); rng = np.random.default_rng(4); t, i = rng.integers(100, 730, 200), rng.integers(0, 240, 200); take = rng.uniform(.02, .07, 200).astype(np.float32); x, held = E.touch(b, t, i, take, 20)
+        for n in range(200):
+            y = Y.outcomes(pn, t[n:n + 1], i[n:n + 1], take[n], 0, 0., 20)[0]; self.assertAlmostEqual(x[n], y[0], places=5); self.assertEqual(held[n], y[1])
+        with mock.patch.object(K, "FIRST", str(b.days[280])), mock.patch.object(E, "LATE", {}), self.spans():
+            p = self.pool(); r = W.stretch(p); q = E.quick(p)
+        x, y = r[W.FIXED][X.NEW], q["升 4% 就賣"]["免佣券商"][X.NEW]; self.assertEqual(set(x) - set(y), {"take"}); np.testing.assert_allclose([x[k] for k in y], [y[k] for k in y], rtol=1e-4); self.assertLess(r["每日波幅的 2.5 倍"][X.NEW]["held"], r["每日波幅的 4.5 倍"][X.NEW]["held"])
+
+    def test_idle_cash_shrinks_the_fall(self):
+        """只投入一半：總值等於現金加上投入部分，跌幅較細；收費按較小的每注金額計，所以每宗的收費比例較高。"""
+        b = self.b; pn = SimpleNamespace(AO=b.AO, AC=b.AC, AH=b.AH, AL=b.AL, PX=b.PX, trade=b.trade, last=b.last, T=len(b.days), days=b.days, spy=b.spy); p = self.pool(); go = lambda **k: Y.look(pn, p.short, p.can, None, b.days[300], 10, False, 1, hold=20, **k); full, half = go(), go(capital=80., idle=80 * R.FX)
+        v = Y.ladder(pn, p.short, p.can, None, 300, 10, False, 2, 20, 80.)[0][9:] + 80 * R.FX; v = v / v[0]; self.assertAlmostEqual(half["drawdown"], (v / np.maximum.accumulate(v) - 1).min()); self.assertGreater(half["drawdown"], full["drawdown"]); self.assertLess(half["net"], full["net"]); i = Y.index(pn, b.days[300]); m = b.AC[299:, b.spy]; self.assertAlmostEqual(i["yearly"], float(m[-1] / m[0]) ** (252 / (len(m) - 1)) - 1, places=5)
+
+    def test_rules_match_the_registration(self):
+        f = lambda a, c: {X.OLD: dict(t=a), X.NEW: dict(t=c)}; two = lambda w, n: {X.NEW: dict(net_win=w, net=n)}; v = lambda t, w20, w60, n60: {"持有 20 日": dict(fifth=f(*t), two=two(w20, 0)), "持有 60 日": dict(fifth=f(*t), two=two(w60, n60))}; a, b, c = W.MEASURES; base = {X.NOW: v((3, 2.36), .53, .62, .03)}; rest = {b: v((2, 9), .9, .9, .9), c: v((1, 9), .9, .9, .9)}
+        r = W.sharper(base | rest | {a: v((3.1, 2.5), .53, .621, .031)}); self.assertEqual((r["chosen"], r["result"]), (a, "有改善，值得用新數據驗證")); self.assertEqual([W.sharper(base | rest | {a: x})["result"] for x in (v((3.1, 2.49), .6, .7, .04), v((3.1, 2.6), .52, .7, .04), v((3.1, 2.6), .6, .62, .04), v((3.1, 2.6), .6, .7, .03))], ["保留現有做法"] * 4)
+        q = lambda w1, n1, w2, n2: {X.OLD: dict(net_win=w1, net=n1), X.NEW: dict(net_win=w2, net=n2)}; now = {W.FIXED: q(.67, .009, .66, .005)}; x, y, z = W.STRETCH; r = W.looser(now | {x: q(.75, .008, .9, .9), y: q(.68, .009, .661, .005), z: q(.6, .012, .9, .9)}); self.assertEqual((r["chosen"], r["result"]), (y, "有改善，值得用新數據驗證")); bad = q(.7, .001, .9, .9); self.assertIsNone(W.looser(now | {x: bad, y: bad, z: bad})["chosen"]); self.assertEqual(W.looser(now | {x: bad, y: q(.68, .009, .66, .006), z: bad})["result"], "保留現有做法")
+        a = lambda w, n, q: dict(net_win=w, net=n, pool_net=q); g = lambda before, w, n, q, two: dict(before={V.FIRST: dict(net=before)}, after={V.WHOLE: a(w, n, q)} | dict(zip(X.TWO, (a(z, 0, 0) for z in two)))); r = V.scared({"任何時候": g(0, .66, .034, .02, (.70, .62)), W.WHEN[0]: g(1, .9, .9, .9, (.9, .9)), W.WHEN[1]: g(2, .69, .04, .03, (.71, .64)), W.WHEN[2]: g(1.5, .9, .9, .9, (.9, .9))}, W.WHEN); self.assertEqual((r["chosen"], r["result"]), (W.WHEN[1], "有改善，值得用新數據驗證"))
 
 
 if __name__ == "__main__":

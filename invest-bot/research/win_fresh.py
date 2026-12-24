@@ -83,15 +83,19 @@ def anyone(y, can, days, spans, hold, need=30):
     can = can & np.isfinite(y); can[len(days) - hold - 2:] = False; n = can.sum(1); f = lambda v: np.where(n > need, np.where(can, v, 0).sum(1) / np.maximum(n, 1), np.nan); a, w = f(y - N.COST), f((y > N.COST).astype(float)); return {k: dict(net_win=float(np.nanmean(w[z])), net=float(np.nanmean(a[z])), days=int(np.isfinite(a[z]).sum())) for k, z in N.inside(days, spans).items()}
 
 
+def gated(p, gates, known):
+    """只在符合條件的日子買入：之前用範圍內隨便買（不需要沽空數據），之後用低沽空版。"""
+    b = p.b; calm = b.full & (H.place(p.vol, b.full) <= .5) & p.moves; every = {"任何時候": known} | {n: g & known for n, g in gates.items()}; spans = {WHOLE: (H.FIRST, H.LAST)} | N.TWO
+    return {n: dict(before=anyone(p.y[60], calm & g[:, None], b.days, BEFORE, 60), after=H.each_day(p.group(60, p.can & g[:, None]), 2, N.COST, spans, 60), share={k: float(g[z].mean()) for k, z in N.inside(b.days, BEFORE | spans).items()}) for n, g in every.items()}
+
+
 def fear(p, data):
-    b = p.b; gates, known = alarm(pd.read_pickle(f"{data}/market.pkl")["m_vix"], b.AC[:, b.spy]); calm = b.full & (H.place(p.vol, b.full) <= .5) & p.moves; every = {"任何時候": known} | {n: g & known for n, g in gates.items()}; spans = {WHOLE: (H.FIRST, H.LAST)} | N.TWO
-    r = {n: dict(before=anyone(p.y[60], calm & g[:, None], b.days, BEFORE, 60), after=H.each_day(p.group(60, p.can & g[:, None]), 2, N.COST, spans, 60), share={k: float(g[z].mean()) for k, z in N.inside(b.days, BEFORE | spans).items()}) for n, g in every.items()}
-    return r | dict(verdict=scared(r))
+    r = gated(p, *alarm(pd.read_pickle(f"{data}/market.pkl")["m_vix"], p.b.AC[:, p.b.spy])); return r | dict(verdict=scared(r))
 
 
-def scared(r):
-    """第十九輪登記的規則。"""
-    base = r["任何時候"]["after"]; best = max((GAP, FEAR), key=lambda n: r[n]["before"][FIRST]["net"]); a = r[best]["after"]
+def scared(r, names=(GAP, FEAR)):
+    """第十九輪登記的規則，第二十七輪亦用同一規則。"""
+    base = r["任何時候"]["after"]; best = max(names, key=lambda n: r[n]["before"][FIRST]["net"]); a = r[best]["after"]
     return N.decide(best, N.NOW, {"勝率高至少 2 點": a[WHOLE]["net_win"] >= base[WHOLE]["net_win"] + .02, "每宗平均較高": a[WHOLE]["net"] > base[WHOLE]["net"], "隨便買的每宗平均亦較高": a[WHOLE]["pool_net"] > base[WHOLE]["pool_net"], "兩段的勝率都沒有較低": all(a[k]["net_win"] >= base[k]["net_win"] for k in N.TWO)})
 
 
