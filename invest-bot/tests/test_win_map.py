@@ -51,6 +51,11 @@ class Map(unittest.TestCase):
         pn, s, can = self.market(T=1300, n=60); d = W.plan(pn, s, can, 70, None, 60, 120); a, b = (W.tell(pn, d, 70, 60, 120, pn.AC[:, 0], w, True) for w in (.5, 1.)); self.assertEqual(a["net_win"], b["net_win"]); self.assertGreater(a["drawdown"], b["drawdown"])
         q = lambda y, z, w: dict(yearly=y, drawdown=z, net_win=w); one = lambda *v: {W.name(W.LONG): {f"投入 {p}%": q(.08, -.17, .62) for p in (50, 75)}, W.name((None, 60, 120)): {f"投入 {p}%": q(*v) for p in (50, 75)}}; self.assertTrue(all(v["result"] == "合格" for v in W.verdict(dict(safe_all=one(.078, -.18, .8), safe_new=one(.078, -.18, .8))).values())); self.assertTrue(all(v["result"] == "不合格" for v in W.verdict(dict(safe_all=one(.078, -.18, .8), safe_new=one(.07, -.18, .8))).values()))
 
+    def test_middle_of_the_map(self):
+        """第一百零八輪：只看未用過的年代及兩次大跌市；差一項都不合格。"""
+        q = lambda y, z, w: dict(yearly=y, drawdown=z, net_win=w); base = W.name(W.LONG); a, b = (W.name(x) for x in W.MIDDLE.values()); one = lambda z: {base: q(.09, -.45, .60), a: q(.085, -.46, .85), b: q(.075, -.45, .80)}; fall = lambda z: {base: q(0., -.48, .5), a: q(0., z, .8), b: q(0., -.48, .8)}
+        r = W.settle(dict(middle_fresh=one(0), middle_2000=fall(-.50), middle_2008=fall(-.50))); self.assertEqual([v["result"] for v in r.values()], ["合格", "不合格"]); self.assertEqual(W.settle(dict(middle_fresh=one(0), middle_2000=fall(-.50), middle_2008=fall(-.52)))["甲"]["result"], "不合格"); self.assertEqual(a, "賺 3% 就賣；第 60 日起，不蝕就賣，最長 120 日"); self.assertEqual(b, "賺 3% 就賣；最長持有 60 日"); self.assertLess(W.FRESH[1], W.H.FIRST)
+
 
 if __name__ == "__main__":
     unittest.main()

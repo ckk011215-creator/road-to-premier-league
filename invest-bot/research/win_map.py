@@ -1,4 +1,4 @@
-"""第一百零五及一百零六輪：把賣出方法全部組合一次，看勝率、每年回報及跌幅之間的取捨；再配合只投入一部分資金。規則在計算之前寫在 WIN_RATE.md。
+"""第一百零五、一百零六及一百零八輪：把賣出方法全部組合一次，看勝率、每年回報及跌幅之間的取捨；再配合只投入一部分資金。規則在計算之前寫在 WIN_RATE.md。
 用法：python win_map.py real   --data 資料夾 --out 資料夾 --span old 或 new      沽空比例最低的股票，全部賣法
       python win_map.py luck   --data 資料夾 --out 資料夾 --span old 或 new      隨便買，全部賣法
       python win_map.py choose                                               只看 2009-09 至 2018-07，揀出賣法
@@ -6,14 +6,16 @@
       python win_map.py judge                                                第一百零五輪的判斷
       python win_map.py safe   --data 資料夾 --out 資料夾 --span old、new、all、2000、2008 或 long    第一百零六輪
       python win_map.py verdict                                              第一百零六輪的判斷
+      python win_map.py middle --data 資料夾 --span fresh、2000、2008 或 long    第一百零八輪：隨機評分，fresh 是 1996-07 至 2009-08
+      python win_map.py settle                                               第一百零八輪的判斷
 資料夾由 win_data.py 及 win_short.py 產生。結果寫入 results/win_rate_map.json，只有統計數字。"""
 import argparse, fcntl, heapq, itertools, json, os, warnings
 import numpy as np
-import win_ruler as U, win_share as P, win_short as H, win_wait as W
+import win_basket as B, win_rate as R, win_ruler as U, win_share as P, win_short as H, win_wait as W
 
 HERE = os.path.dirname(os.path.abspath(__file__)); K, SIDE, SPANS = 10, W.SIDE, W.SPANS; GOALS = (None, .03, .05, .10, .20); HOLDS = {60: (55, 60, 65), 20: (18, 20, 22)}; CAPS = {60: (60, 120, 250), 20: (20, 60, 120, 250)}
 RULES = [(g, h, c) for h in HOLDS for c in CAPS[h] for g in GOALS]; LONG, SHORT = (None, 60, 60), (None, 20, 20); FEW = 25                                                     # LONG、SHORT：現有做法；FEW：短炒的平均持有日數上限
-PARTS = (.5, .75, 1.)
+PARTS = (.5, .75, 1.); FRESH = ("1996-07-01", "2009-08-31"); MIDDLE = {"甲": (.03, 60, 120), "乙": (.03, 60, 60)}
 
 
 def name(rule):
@@ -129,10 +131,26 @@ def verdict(r):
     return x
 
 
+# ---------------------------------------------------------------- 第一百零八輪
+
+def middle(data, span):
+    """隨機評分，只計甲、乙及第 60 日賣。fresh：1996-07 至 2009-08，之前未用來揀這兩種賣法。"""
+    first, until = FRESH if span == "fresh" else SPANS[span]; pn = R.Panel(data, until); return every(pn, [(None, True)] * 3, B.fair(data)(pn), first, pn.AC[:, pn.spy].astype(float), [LONG, *MIDDLE.values()], random(pn, 3))
+
+
+def settle(r):
+    x, base = {}, name(LONG)
+    for k, rule in MIDDLE.items():
+        n = name(rule); a, b = r["middle_fresh"][n], r["middle_fresh"][base]; checks = {"勝率高最少 3 點": a["net_win"] >= b["net_win"] + .03, "每年回報不低多過 1 點": a["yearly"] >= b["yearly"] - .01, "最大跌幅不深多過 2 點": a["drawdown"] >= b["drawdown"] - .02, "兩次大跌市的最大跌幅都不深多過 3 點": all(r[f"middle_{s}"][n]["drawdown"] >= r[f"middle_{s}"][base]["drawdown"] - .03 for s in ("2000", "2008"))}; x[k] = dict(name=n, base=base, checks={c: bool(v) for c, v in checks.items()}, result="合格" if all(checks.values()) else "不合格")
+    return x
+
+
 if __name__ == "__main__":
-    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["real", "luck", "choose", "crash", "judge", "safe", "verdict"]); ap.add_argument("--data"); ap.add_argument("--out"); ap.add_argument("--span", choices=list(SPANS)); a = ap.parse_args(); old = json.load(open(f"{HERE}/results/win_rate_map.json")) if a.stage in ("choose", "crash", "judge", "safe", "verdict") else {}
-    if a.stage in ("choose", "judge", "verdict"):
-        r = {dict(choose="chosen", judge="judged", verdict="verdict")[a.stage]: dict(choose=choose, judge=judge, verdict=verdict)[a.stage](old)}
+    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["real", "luck", "choose", "crash", "judge", "safe", "verdict", "middle", "settle"]); ap.add_argument("--data"); ap.add_argument("--out"); ap.add_argument("--span", choices=["fresh", *SPANS]); a = ap.parse_args(); old = json.load(open(f"{HERE}/results/win_rate_map.json")) if a.stage in ("choose", "crash", "judge", "safe", "verdict", "settle") else {}
+    if a.stage in ("choose", "judge", "verdict", "settle"):
+        r = {dict(choose="chosen", judge="judged", verdict="verdict", settle="settled")[a.stage]: dict(choose=choose, judge=judge, verdict=verdict, settle=settle)[a.stage](old)}
+    elif a.stage == "middle":
+        r = {f"middle_{a.span}": middle(a.data, a.span)}
     elif a.stage == "safe":
         r = {f"safe_{a.span}": safe(a.data, a.out, a.span, list(dict.fromkeys([LONG, (None, 60, 120)] + [tuple(old["chosen"]["不限日數"]["rule"])])))}
     else:
