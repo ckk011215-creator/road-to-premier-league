@@ -10,7 +10,7 @@
 
 原則：每份財報只在申報日或之後使用，當時未知道的數字不會用。拆股比例及單位更正會用到之後的文件，但只用來還原當時的真實數字。
 """
-import argparse, functools, gzip, json, os, threading, time, urllib.error, urllib.request, warnings
+import argparse, functools, gzip, json, os, re, threading, time, urllib.error, urllib.request, warnings
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -343,10 +343,14 @@ def build(data, out, workers=3):
 
 # ---------------------------------------------------------------- 沽空量
 
-RENAMED = """META=2022-06-08:FB ELV=2022-06-27:ANTM BKR=2019-10-17:BHGE SKYD=2019-12-04:CBS,2022-02-16:VIAC,2025-08-06:PARA,2026-10-01:PSKY GEN=2019-11-04:SYMC,2022-11-07:NLOK GL=2019-08-08:TMK DOC=2019-11-04:HCP,2024-03-01:PEAK TFC=2019-12-06:BBT
-J=2019-12-09:JEC RTX=2020-04-02:UTX HWM=2020-03-31:ARNC TT=2020-02-28:IR IR=2020-02-28:GDI VTRS=2020-11-16:MYL LUMN=2020-09-17:CTL BBWI=2021-08-02:LB CTRA=2021-10-01:COG DINO=2022-03-14:HFC RVTY=2023-05-15:PKI BALL=2022-05-09:BLL WTW=2022-01-07:WLTW
-EG=2023-07-07:RE COR=2023-08-29:ABC FBIN=2022-12-14:FBHS CPAY=2024-03-22:FLT DAY=2024-01-31:CDAY BFH=2022-04-01:ADS GAP=2024-08-21:GPS LHX=2019-06-28:HRS CPRI=2018-12-31:KORS DD=2019-05-31:DWDP WBD=2022-04-08:DISCA BRK-B=2099:BRK/B BF-B=2099:BF/B
-LIN=2018-10-30:PX MRSH=2026-01-13:MMC FISV=2023-06-06:FISV,2025-11-10:FI BNY=2026-06-30:BK ECHO=2026-07-31:SATS VMRK=2026-09-30:EQR CHK=2024-10-01:CHK,2099:EXE"""      # 數據用最新代號，舊檔案用當時的代號：「至某日:舊代號」
+RENAMED = """META=2022-06-08:FB ELV=2014-12-02:WLP,2022-06-27:ANTM BKR=2017-07-03:BHI,2019-10-17:BHGE SKYD=2019-12-04:CBS,2022-02-16:VIAC,2025-08-06:PARA,2026-10-01:PSKY GEN=2019-11-04:SYMC,2022-11-07:NLOK GL=2019-08-08:TMK DOC=2019-11-04:HCP,2024-03-01:PEAK TFC=2019-12-06:BBT
+J=2019-12-09:JEC RTX=2020-04-02:UTX HWM=2016-10-31:AA,2020-03-31:ARNC TT=2020-02-28:IR IR=2020-02-28:GDI VTRS=2020-11-16:MYL LUMN=2020-09-17:CTL BBWI=2013-11-29:LTD,2021-08-02:LB CTRA=2021-10-01:COG DINO=2022-03-14:HFC RVTY=2023-05-15:PKI BALL=2022-05-09:BLL WTW=2022-01-07:WLTW
+EG=2023-07-07:RE COR=2023-08-29:ABC FBIN=2022-12-14:FBHS CPAY=2024-03-22:FLT DAY=2024-01-31:CDAY BFH=2022-04-01:ADS GAP=2024-08-21:GPS LHX=2019-06-28:HRS CPRI=2018-12-31:KORS DD=2019-05-31:DWDP WBD=2022-04-08:DISCA BRK-B=2013-12-12:BRK.B,2099:BRK/B BF-B=2013-12-12:BF.B,2099:BF/B
+LIN=2018-10-30:PX MRSH=2026-01-13:MMC FISV=2023-06-06:FISV,2025-11-10:FI BNY=2026-06-30:BK ECHO=2026-07-31:SATS VMRK=2026-09-30:EQR CHK=2024-10-01:CHK,2099:EXE
+AABA=2017-06-16:YHOO ANDV-201809=2017-07-31:TSO AON=2009-11-30:AOC ATGE=2017-05-23:DV BEAM-201404=2011-10-03:FO BTUUQ-201704=2016-04-12:BTU CBRE=2018-03-19:CBG DXC=2017-03-31:CSC EA=2011-12-19:ERTS EKDKQ-201309=2012-01-18:EK FOXA-201903=2013-06-28:NWSA GHC=2013-11-27:WPO
+GOOGL=2014-04-02:GOOG HSH-201408=2012-06-28:SLE KDP=2018-07-09:DPS MDLZ=2012-10-01:KFT MSI=2011-01-03:MOT NEE=2010-06-22:FPL RSHCQ-201510=2015-02-02:RSH SPGI=2013-05-13:MHP,2016-04-27:MHFI SUNEQ-201712=2013-05-30:WFR TGNA=2015-06-26:GCI TMUS=2013-04-30:PCS TPR=2017-10-30:COH
+VIAB=2011-11-30:VIA.B VIAV=2015-08-03:JDSU WBA=2014-12-30:WAG WELL=2018-02-27:HCN WFM-201708=2011-05-05:WFMI WM=2009-08-04:WMI WYND=2018-05-31:WYN ZBH=2015-06-26:ZMH BKNG=2018-02-26:PCLN LDOS=2013-09-27:SAI APTV=2017-12-04:DLPH ES=2015-02-18:NU JEF=2018-05-23:LUK
+UAA=2016-12-06:UA UA=2016-12-06:UA/C JCI=2016-09-02:TYC JOY-201704=2011-12-05:JOYG AGN=2013-01-23:WPI,2015-06-12:ACT IQV=2017-11-14:Q CB=2016-01-14:ACE ETFC=2010-06-01:ETFC,2010-06-29:ETFCD ANRZQ-201607=2015-07-16:ANR"""      # 股價數據用最新代號，官方檔案用當時的代號：「至某日:舊代號」。改名日期由每日成交量核對
 LOOSE = {"LIN", "MRSH", "FISV", "BNY", "ECHO", "VMRK", "SKYD"}                                        # 改名日期不肯定：當日找不到就試其他代號
 
 
@@ -387,10 +391,10 @@ def interest_table(data, out):
     for n, d in enumerate(S):
         v, k = {}, at[d]
         for line in gzip.open(f"{out}/interest/{d}.txt.gz", "rt", encoding="utf-8", errors="replace"):
-            q = line.rstrip("\n").split("|")
+            q = line.replace('"', "").rstrip("\n").split("|")                                           # 較新的檔案每欄加上引號
             if len(q) >= 14 and q[5].isdigit():
                 v[q[1]] = float(q[5])
-        short = np.array([next((v[s] for s in symbols(x, d) if s in v), np.nan) for x in names]); a, b = k + DELAY, at[S[n + 1]] + DELAY if n + 1 < len(S) else k + DELAY + 25
+        short = np.array([next((v[s] for s in (re.sub("[./-]", "", x) for x in symbols(x, d)) if s in v), np.nan) for x in names]); a, b = k + DELAY, at[S[n + 1]] + DELAY if n + 1 < len(S) else k + DELAY + 25
         A[0, a:b], A[1, a:b] = short * raw[k] / V[k - first], short / np.nanmean(traded[k - 19:k + 1], 0)
     np.save(f"{out}/interest.npy", A); return A
 

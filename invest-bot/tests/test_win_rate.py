@@ -229,9 +229,23 @@ class Filings(unittest.TestCase):
 
     def test_old_symbols(self):
         self.assertEqual([S.symbols("META", d)[0] for d in ("2015-01-05", "2022-06-08", "2022-06-09")], ["FB", "FB", "META"]); self.assertEqual(S.symbols("ABC-201001", "2009-08-03"), ["ABC"])
+        self.assertEqual([S.symbols("ETFC", d)[0] for d in ("2010-06-01", "2010-06-02", "2010-06-29", "2010-06-30")], ["ETFC", "ETFCD", "ETFCD", "ETFC"]); self.assertEqual([S.symbols("CB", d) for d in ("2016-01-14", "2016-01-15")], [["ACE"], ["CB"]])         # CB 以前是另一間公司，不可以混用
 
     def test_short_interest_dates(self):
         self.assertEqual(S.settlements(pd.bdate_range("2021-05-20", "2021-08-04").strftime("%Y-%m-%d")), ["2021-05-31", "2021-06-15", "2021-06-30", "2021-07-15", "2021-07-30"])
+
+    def test_short_interest_table(self):
+        """兩種檔案寫法都讀得到；結算日之後第 10 個交易日才可以使用；用當時的代號。"""
+        days = pd.bdate_range("2021-05-03", periods=80).strftime("%Y-%m-%d").to_numpy().astype(str); at = {d: k for k, d in enumerate(days)}; row = lambda s, n: ["20210615", s, "名稱", "A", "NYSE", str(n), "1", "", "1", "1", "", "1", "1", "2021-06-15"]
+        with tempfile.TemporaryDirectory() as t:
+            os.makedirs(f"{t}/interest"); one = np.ones((80, 4)); np.savez(f"{t}/base.npz", days=days, names=np.array(["AA", "BRK-B", "META", "X"]), PX=10 * one, DV=2e7 * one); np.save(f"{t}/multiple.npy", 2 * one); np.save(f"{t}/value.npy", 2e9 * one)          # 真實股價 20，每日 100 萬股，全公司 1 億股
+            for d, mark, n in (("2021-06-15", "", 5e6), ("2021-06-30", '"', 8e6)):
+                with gzip.open(f"{t}/interest/{d}.txt.gz", "wt", encoding="utf-8") as f:
+                    f.write("\n".join("|".join(mark + x + mark for x in row(s, int(n * k))) for s, k in (("AA", 1), ("BRKB", 2), ("FB", 3), ("META", 9))))
+            r = S.interest_table(t, t)
+        a, b = at["2021-06-15"] + 10, at["2021-06-30"] + 10; self.assertTrue(np.isnan(r[:, :a]).all()); self.assertTrue(np.isnan(r[:, :, 3]).all())
+        for k, n in ((a, 5e6), (b - 1, 5e6), (b, 8e6)):
+            np.testing.assert_allclose(r[0, k, :3], n * np.array([1, 2, 3]) / 1e8, rtol=1e-5); np.testing.assert_allclose(r[1, k, :3], n * np.array([1, 2, 3]) / 1e6, rtol=1e-5)
 
     def test_upcoming_results_use_last_year_only(self):
         p = SimpleNamespace(days=pd.bdate_range("2018-01-01", periods=560).strftime("%Y-%m-%d").to_numpy().astype(str), T=560, names=np.array(["A", "B"]), out="")
