@@ -10,7 +10,7 @@ import win_data as D, win_next as N, win_short as H
 
 HERE = os.path.dirname(os.path.abspath(__file__)); OLD, NEW = N.OLD, N.NEW
 WIDTH, ANSWERS, APART, BACK = 20, (5, 20), 22, 8                          # 一張圖有幾多日；兩個答案；答案要 21 個交易日之後才知道，所以訓練與預測之間留空 22 日；每年用之前 8 年
-NUMBERS, PICTURE = "數字版", "圖片版"; SEEDS, YEARS, BUILD = (1, 2, 3), range(2009, 2027), ("1996-07-01", "2008-12-31")
+NUMBERS, PICTURE = "數字版", "圖片版"; SEEDS, YEARS, BUILD = (1, 2, 3), range(2009, 2027), ("1996-07-01", "2009-01-01")
 SET = {NUMBERS: dict(every=3, batch=1024, rate=1e-3), PICTURE: dict(every=5, batch=256, rate=2e-4)}; PATIENCE, MOST = 2, 10          # 每幾日取一日來訓練；驗證連續兩次沒有進步就停
 TOP, FEE = 10, .001                                                       # 每次買 10 隻；戶口保留美元，一買一賣 0.10%
 

@@ -55,12 +55,12 @@ def luck(pn, can, first, seeds=SEEDS, shifts=SHIFTS, **way):
     return {m: float(np.mean([v[m] for v in x])) for m in x[0]}
 
 
-def every(pn, can, ways, first, score=None, k=10, hold=60, draws=DRAWS, side=SIDE):
-    """每一個交易日都當作買入日：t 收市後決定，下一個開市買入。各種做法用同一批籃子。有 score 的話，第一籃是 score 最低的 k 隻，其餘是隨機籃子。只計之後有足夠日數的。傳回（訊號日, 日 × 做法 × (扣費後回報, 持有日數) × 籃）。"""
+def every(pn, can, ways, first, score=None, k=10, hold=60, draws=DRAWS, side=SIDE, choose=None):
+    """每一個交易日都當作買入日：t 收市後決定，下一個開市買入。各種做法用同一批籃子。有 score 的話，第一籃是 score 最低的 k 隻，其餘是隨機籃子。choose(日, 可以買的公司, 亂數)：隨機籃子的另一種揀法（第六十三輪用）。只計之後有足夠日數的。傳回（訊號日, 日 × 做法 × (扣費後回報, 持有日數) × 籃）。"""
     O = np.where(np.isnan(pn.AO), pn.AC, pn.AO); ok = can[:-1] & pn.trade[1:]; ts = np.array([t for t in range(int(np.searchsorted(pn.days, first)), pn.T - hold - 2) if ok[t].sum() > max(30, k)])
 
     def one(t):
-        c = np.flatnonzero(ok[t]); rng = np.random.default_rng(t); i = np.array(([] if score is None else [c[np.argsort(score[t, c], kind="stable")[:k]]]) + [rng.choice(c, k, replace=False) for _ in range(draws)]); q = O[t + 1][i]; g = (pn.AC[t + 1:t + hold][:, i] / q).mean(2) - 1; r = []
+        c = np.flatnonzero(ok[t]); rng = np.random.default_rng(t); i = np.array(([] if score is None else [c[np.argsort(score[t, c], kind="stable")[:k]]]) + [rng.choice(c, k, replace=False) if choose is None else choose(t, c, rng) for _ in range(draws)]); q = O[t + 1][i]; g = (pn.AC[t + 1:t + hold][:, i] / q).mean(2) - 1; r = []
         for goal, stop in ways.values():
             hit = (g >= np.broadcast_to(goal, hold)[:hold - 1, None]) | (g <= (-9. if stop is None else stop)); d = np.where(hit.any(0), hit.argmax(0) + 1, hold); r.append(((1 - side) ** 2 * (O[t + 1 + d][np.arange(len(d))[:, None], i] / q).mean(1) - 1, d))
         return r
