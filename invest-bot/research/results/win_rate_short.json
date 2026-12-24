@@ -14,7 +14,15 @@
   "days": 20,
   "need": 15,
   "still": 0.004,
-  "take": 0.05
+  "take": 0.05,
+  "fast": {
+   "take": 0.04,
+   "hold": 20,
+   "cost": [
+    "ibkr",
+    "free"
+   ]
+  }
  },
  "check": {
   "whole": {

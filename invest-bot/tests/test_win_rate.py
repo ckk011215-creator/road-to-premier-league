@@ -34,6 +34,7 @@ try:
     import win_names as W8
     import win_chance as Q
     import win_short as K
+    import win_entry as V
 except ImportError:
     D = None
 
@@ -181,6 +182,8 @@ class Whole(unittest.TestCase):
             else:
                 self.assertAlmostEqual(y["gross"], x["60"]["gross"], places=9); self.assertEqual(y["sold"], x["60"]["done"])
             self.assertLess(y["net"], y["gross"])
+        fast = rule["fast"]; self.assertEqual((fast["take"], fast["hold"], fast["cost"]), (.04, 20, ["ibkr", "free"])); t, i = (np.array(v) for v in ([at[x["bought"]] - 1 for x in rows], [name[x["ticker"]] for x in rows])); ok = t + 21 < T; g, held = V.touch(b, t[ok], i[ok], .04, 20); y = [x["fast"] for x in rows]; self.assertEqual([x["done"] for x in y], ok.tolist()); np.testing.assert_allclose([x["gross"] for x, z in zip(y, ok) if z], g, atol=2e-6); self.assertEqual([x["held"] for x, z in zip(y, ok) if z], held.tolist())        # 短炒參考版本：與第二十二輪的程式相同
+        done = [x for x in y if x["done"]]; q = s["fast"]; self.assertEqual(q["finished"], len(done)); self.assertAlmostEqual(q["free"]["win"], np.mean([x["free"] > 0 for x in done])); self.assertAlmostEqual(np.median([x["gross"] - x["free"] for x in y]), .004, places=3); self.assertGreater(q["free"]["net"], q["ibkr"]["net"] + .003); self.assertEqual(empty["fast"]["finished"], 0)
         mean = lambda d: float(np.nanmean(np.where(b.full[d], ratio[d], np.nan)))                                     # 觀察欄：與逐日手算相同，分成兩邊之後宗數不變，不影響買賣
         for x in days[::40]:
             d = at[x["bought"]] - 1; m = np.array([mean(e) for e in range(d - 249, d + 1)]); self.assertAlmostEqual(x["market"], (m[-1] - m.mean()) / m.std(ddof=1), places=3)
