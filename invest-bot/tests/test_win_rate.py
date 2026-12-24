@@ -471,6 +471,12 @@ class Chance(unittest.TestCase):
         """訓練日子的答案全部早於預測那年的第一日；有規律時學得到。"""
         days = pd.bdate_range("2004-01-01", "2013-12-31"); year = days.year.to_numpy(); T, n = len(days), 20; rng = np.random.default_rng(10); t = np.repeat(np.arange(T), n); x = rng.random((T * n, 3)).astype(np.float32); y = (.04 * (x[:, 0] - .5) + rng.normal(0, .02, T * n) + Q.COST).astype(np.float32); first = int(np.searchsorted(year, 2013)); y[t >= first - 21] = np.nan
         tb = SimpleNamespace(year=year, t=t, full=np.ones(T * n, bool), y={20: y}, rows=lambda d: np.flatnonzero(np.isin(t, d)), matrix=lambda k: x[k]); k = np.flatnonzero(t >= first); c = Q.fit(tb, 2013, 1).predict(x[k]); self.assertGreater(np.corrcoef(c, x[k, 0])[0, 1], .9); self.assertTrue(np.isfinite(y[np.isin(t, M.training_days(tb, 2013, 20, 1))]).all())
+        z = y.copy(); z[t >= first - 61] = np.nan; tb.y[60] = z; self.assertTrue(np.isfinite(z[np.isin(t, M.training_days(tb, 2013, 60, 1))]).all()); self.assertLess(M.training_days(tb, 2013, 60, 1).max() + 61, first); self.assertGreater(np.corrcoef(Q.fit(tb, 2013, 1, hold=60).predict(x[k]), x[k, 0])[0, 1], .9)              # 第七輪：60 日的答案
+
+    def test_far_verdict(self):
+        old, new = N.SPANS; x = lambda a, b: {k: dict(net_win=w, pool_win=.55, net=m, pool_net=.01) for k, (w, m) in ((old, a), (new, b))}; r = {"戊一｜全部": x((.70, .005), (.7, .05)), "戊二｜全部": x((.65, .02), (.63, .03)), "戊二｜較平穩的一半": x((.64, .03), (.7, .05)), Q.BASE: x((.68, .03), (.62, .029))}
+        v = Q.far_verdict(r); self.assertEqual(v["chosen"], "戊二｜全部"); self.assertIn("有改善", v["result"])                 # 戊一每宗平均低於同一範圍，基準亦不可以入選
+        r[Q.BASE] = x((.68, .03), (.62, .031)); self.assertEqual(Q.far_verdict(r)["result"], "保留低沽空版"); self.assertIsNone(Q.far_verdict({Q.BASE: r[Q.BASE], "戊一｜全部": x((.7, .005), (.7, .05))})["chosen"])
 
 
 if __name__ == "__main__":
