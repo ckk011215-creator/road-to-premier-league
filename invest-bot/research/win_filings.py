@@ -1,6 +1,7 @@
 """用美國證監會的公開財報選股。規則見 WIN_RATE.md「公司財報測試」。
 
 用法：python win_filings.py fetch --data win_data 的輸出 --out 資料夾 --agent "程式名稱及聯絡方法"      從 data.sec.gov 下載，約 1GB
+      python win_filings.py shorts --data 同上 --out 同上 --agent 同上                                     從 cdn.finra.org 下載每日沽空量，約 0.2GB
       python win_filings.py build --data 同上 --out 同上                                                  整理成每日可用的資料
       python win_filings.py test  --data 同上 --out 同上                                                  測試並寫入結果檔
 證監會要求自動程式在名稱寫明聯絡方法，並限制每秒最多 10 次請求；這裏每秒最多 5 次。
@@ -92,9 +93,24 @@ def fetch(out, agent, workers=4):
                 print(f"{n}/{len(ids)} 間公司，{time.time() - t:.0f} 秒", flush=True)
 
 
+def shorts(path, out, agent, workers=4):
+    """每日沽空成交量，由 2018 年 8 月起，每個交易日一個檔案。"""
+    os.makedirs(f"{out}/short", exist_ok=True); days = [str(d) for d in np.load(f"{path}/base.npz")["days"] if d >= "2018-08-01"]
+    def one(d):
+        p = f"{out}/short/{d}.txt.gz"
+        if not os.path.exists(p):
+            b = get(f"https://cdn.finra.org/equity/regsho/daily/CNMSshvol{d.replace('-', '')}.txt", agent); save(p, b or b"")
+    with ThreadPoolExecutor(workers) as pool:
+        for n, _ in enumerate(pool.map(one, days), 1):
+            if n % 200 == 0 or n == len(days):
+                print(f"{n}/{len(days)} 日", flush=True)
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("stage"); ap.add_argument("--data"); ap.add_argument("--out", required=True); ap.add_argument("--agent"); a = ap.parse_args()
     if a.stage == "frames":
         frames(a.out, a.agent, 2026)
     if a.stage == "fetch":
         fetch(a.out, a.agent)
+    if a.stage == "shorts":
+        shorts(a.data, a.out, a.agent)
