@@ -49,6 +49,11 @@ class Flow(base.Sample):
         finally:
             M.YEARS, M.ROUNDS = old[:2]; M.PARAMS.update(old[2])
 
+    def test_missing_turnover_is_left_out(self):
+        """之後除牌的公司早年沒有成交額：不參與訓練、不排名次，其他公司的資料不會因此改變日子或次序。"""
+        from copy import copy
+        b = copy(self.b); b.DV = b.DV.copy(); b.DV[300:400, 7] = np.nan; one, two = F.Rows(self.b, self.S, self.times), F.Rows(b, self.S, self.times); self.assertFalse(two.base[300:400, 7].any()); k = one.base.copy(); k[300:400, 7] = False; np.testing.assert_array_equal(k, two.base); self.assertFalse(((two.t >= 300) & (two.t < 400) & (two.i == 7)).any())
+
     def test_others_by_hand(self):
         s = np.arange(12.)[None] ** 2; can = np.ones((1, 12), bool); can[0, 3] = False; kind = np.array([0] * 6 + [1] * 2 + [2] * 4); r = F.others(s, can, kind); m = [0, 1, 2, 4, 5]; self.assertAlmostEqual(r[0, 1], np.mean([s[0, q] for q in m if q != 1])); self.assertTrue(np.isnan(r[0, [3, 6, 7, 8, 9, 10, 11]]).all())
         np.testing.assert_allclose(F.others(s, can, kind, few=4)[0, 8], s[0, 9:].mean())

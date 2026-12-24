@@ -73,9 +73,9 @@ def items(b, S, short, times):
 
 
 class Rows:
-    """逐格資料：第 n 列是第 t[n] 日、第 i[n] 間公司。只有成分股及有沽空數據的格。"""
+    """逐格資料：第 n 列是第 t[n] 日、第 i[n] 間公司。只有成分股、有沽空數據及成交額的格：沒有成交額的，全部是之後除牌的公司，如果留下來，AI 就可以憑「缺少資料」認出它們，等於偷看未來。"""
     def __init__(self, b, S, times):
-        short = H.ratio(S); self.base = b.full & np.isfinite(short); self.t, self.i = np.nonzero(self.base); x = items(b, S, short, times); self.names, self.shape = list(x), short.shape; self.year = np.array([int(str(d)[:4]) for d in b.days]); self.start = np.searchsorted(self.t, np.arange(len(b.days) + 1))
+        short = H.ratio(S); self.base = b.full & np.isfinite(short) & (b.DV > 0); self.t, self.i = np.nonzero(self.base); x = items(b, S, short, times); self.names, self.shape = list(x), short.shape; self.year = np.array([int(str(d)[:4]) for d in b.days]); self.start = np.searchsorted(self.t, np.arange(len(b.days) + 1))
         self.X = np.column_stack([H.place(np.where(np.isfinite(v), v, np.nan), self.base)[self.t, self.i].astype(np.float32) for v in x.values()]); self.y = {h: (H.place(f, self.base & np.isfinite(f)) - .5)[self.t, self.i].astype(np.float32) for h in FAR for f in [D.forward(b, h).astype(float)]}
 
     rows = M.Table.rows
@@ -120,7 +120,7 @@ def alike(a, b, z):
 
 
 def learn(data, out, ai):
-    p = N.Pool(data, out, fix=B.whole); rows = Rows(p.b, p.S, np.load(f"{out}/multiple.npy")); X = scores(rows, ai); r = together(p, {NOW: p.short} | X, LATER); a, late = EARLY, NEW; best = max(MODELS, key=lambda n: r[n]["持有 20 日"]["fifth"][a]["t"]); can = p.can & np.isfinite(X[best])
+    p = N.Pool(data, out, fix=B.whole); rows = Rows(p.b, p.S, np.load(f"{out}/multiple.npy")); X = scores(rows, ai); r = together(p, {NOW: p.short} | X, LATER); a = EARLY; best = max(MODELS, key=lambda n: r[n]["持有 20 日"]["fifth"][a]["t"]); can = p.can & np.isfinite(X[best])
     pn, s, can2 = B.prepare(data, out); can2 = can2 & can; r["一籃"] = {n: G.tell(pn, *G.every(pn, can2, {"a": (GOAL, None)}, LATER[a][0], q, hold=HOLD, side=SIDE), ["a"], LATER, HOLD)["a"] for n, q in ((NOW, s), (best, X[best]))}
     z = p.can.any(1) & (p.b.days >= LATER[a][0]); r["與現有評分的相關"] = {n: alike(np.where(can, v, np.nan), np.where(can, p.short, np.nan), z) for n, v in X.items()}
     w = [json.load(open(f"{ai}/weight_{q}.json")) for q in SEEDS]; h = MODELS[best][1]; r["最重視的資料"] = {n: float(np.mean([v[k][n] for v in w for k in v if k.startswith(f"{h}_")])) for n in rows.names}
