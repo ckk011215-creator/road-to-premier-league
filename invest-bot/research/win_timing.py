@@ -76,10 +76,10 @@ def looser(r):
 
 # ---------------------------------------------------------------- 第二十九輪
 
-def account(data, out, span):
-    first, until = H.SPLIT[span]; pn, s, can = Y.prepare(data, out, until); r = {NOW: Y.look(pn, s, can, None, first, Y.STEP, False)}
-    r |= {n: Y.look(pn, s, can, None, first, Y.STEP, False, capital=R.CAPITAL * x, idle=R.CAPITAL * R.FX * (1 - x)) for n, x in PARTS.items()}
-    return r | {f"短炒，免佣，{k} 隻": Y.look(pn, s, can, None, first, 20 // k, False, k=k, hold=20, fee="free", take=.04) for k in (2, 5, 10)} | {"標普 500 指數（比較）": Y.index(pn, first)}
+def account(data, out, span, qs=()):
+    first, until = H.SPLIT[span]; pn, s, can = Y.prepare(data, out, until); r = {NOW: Y.look(pn, s, can, None, first, Y.STEP, False, qs=qs)}
+    r |= {n: Y.look(pn, s, can, None, first, Y.STEP, False, qs=qs, capital=R.CAPITAL * x, idle=R.CAPITAL * R.FX * (1 - x)) for n, x in PARTS.items()}
+    return r | {f"短炒，免佣，{k} 隻": Y.look(pn, s, can, None, first, 20 // k, False, qs=qs, k=k, hold=20, fee="free", take=.04) for k in (2, 5, 10)} | {"標普 500 指數（比較）": Y.index(pn, first, qs)}
 
 
 if __name__ == "__main__":

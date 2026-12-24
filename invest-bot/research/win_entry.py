@@ -28,9 +28,9 @@ def by_day(v, t, days):
     n = np.bincount(t, minlength=days); return np.where(n > 0, np.bincount(t, v, days) / np.maximum(n, 1), np.nan)
 
 
-def picks(p, hold):
-    """每一個交易日的買入：沽空比例最低的 2 隻，以及同一範圍的全部公司（隨便買）。傳回兩組（訊號日, 公司）。"""
-    g = p.group(hold); days = len(g.days); z = (g.can.sum(1) > 30) & (g.days >= H.FIRST); t, i = g.pick(g.short, g.can, 2); ok = (np.bincount(t, minlength=days) == 2)[t] & z[t]; return (t[ok], i[ok]), np.nonzero(g.can & z[:, None])
+def picks(p, hold, can=None, score=None):
+    """每一個交易日的買入：評分（預設是沽空比例）最低的 2 隻，以及同一範圍的全部公司（隨便買）。傳回兩組（訊號日, 公司）。"""
+    g = p.group(hold, can, score); days = len(g.days); z = (g.can.sum(1) > 30) & (g.days >= H.FIRST); t, i = g.pick(g.short, g.can, 2); ok = (np.bincount(t, minlength=days) == 2)[t] & z[t]; return (t[ok], i[ok]), np.nonzero(g.can & z[:, None])
 
 
 def tally(days, two, crowd, cost, hold, spans, now=None):
@@ -114,11 +114,12 @@ def cheapest(x):
 
 # ---------------------------------------------------------------- 第二十二輪
 
-def touch(b, t, i, take, hold):
-    """t 日收市決定，次日開市買入，盤中升到 take（可以每宗不同）就賣，否則持有滿 hold 日後在開市賣。與 win_steady.outcomes 相同，但一次過計算。傳回（未扣費回報, 持有日數）。"""
-    d = t + 1; p = price(b, d, i); goal = p * (1 + take); out, held, wait = price(b, d + hold, i), np.full(len(t), hold), np.ones(len(t), bool)
-    for x in range(hold):
-        hit = wait & b.trade[d + x, i] & (b.AH[d + x, i] >= goal); o = b.AO[d + x, i]; out = np.where(hit, np.maximum(np.where(np.isfinite(o) & (x > 0), o, p), goal), out); held = np.where(hit, x + 1, held); wait &= ~hit
+def touch(b, t, i, take, hold, dear=0., miss=0., cheap=0., close=False):
+    """t 日收市決定，次日開市買入，盤中升到 take 就賣，否則持有滿 hold 日後在開市賣；take 及 hold 都可以每宗不同。
+    dear：買入價貴多少；miss：最高價要高過止賺價多少才算成交；cheap：期滿賣出便宜多少（第三十六輪用）；close：改為次日收市買入（第四十二輪用）。與 win_steady.outcomes 相同，但一次過計算。傳回（未扣費回報, 持有日數）。"""
+    d = t + 1; p = (b.AC[d, i] if close else price(b, d, i)) * (1 + dear); goal = p * (1 + take); hold = np.broadcast_to(hold, len(t)); out, held, wait = price(b, d + hold, i) * (1 - cheap), hold.copy(), np.ones(len(t), bool)
+    for x in range(int(close), int(hold.max(initial=0))):
+        hit = wait & (x < hold) & b.trade[d + x, i] & (b.AH[d + x, i] >= goal * (1 + miss)); o = b.AO[d + x, i]; out = np.where(hit, np.maximum(np.where(np.isfinite(o) & (x > 0), o, p), goal), out); held = np.where(hit, x + 1, held); wait &= ~hit
     return out / p - 1, held
 
 
