@@ -457,6 +457,20 @@ class Steady(unittest.TestCase):
         late = np.zeros(760, bool); late[158] = True; self.assertEqual(days(run(stop=late, leave=late)[1])[0], (100, 159)); late[158], late[159] = False, True; self.assertEqual(days(run(stop=late, leave=late)[1])[:2], [(100, 160), (161, 221)])               # 到期前一日收市才有警號：照原定日子賣出，但不即時再買
         m = np.cumprod(1 + np.random.default_rng(3).normal(0, .01, 760)); x = Y.alarms(SimpleNamespace(AC=m[:, None], spy=0)); y = Y.alarms(SimpleNamespace(AC=m[:500, None], spy=0)); self.assertTrue(all((x[k][:500] == y[k]).all() for k in x)); self.assertEqual(bool(x["標普 500 低於 200 日線"][400]), bool(m[400] < m[201:401].mean()))
 
+    def test_take_profit_and_stop_loss(self):
+        """第十一輪：每宗的賣出日及回報與主要引擎相同；賣出之後，原定 60 日期滿之前不會再買同一隻。"""
+        pn = self.pn
+        for take, cut in ((.1, 0), (0, .1), (.08, .08)):
+            log = Y.ladder(pn, self.score, pn.full, None, 100, 0, False, take=take, cut=cut)[1]; main = R.simulate(pn.AC, pn.AO, pn.AH, pn.AL, pn.PX, pn.trade, pn.last, np.ones(760, bool), pn.full, self.score, 60, 2, *R.costs()["ibkr"], 100, 760, take, cut)[2]; same = {(int(q[0]), int(q[2])): (int(q[1]), float(q[3])) for q in main}; both = [q for q in log if (q[0], q[2]) in same]; self.assertGreater(len(both), 5)
+            for q in both:
+                e, g = same[q[0], q[2]]; self.assertEqual(q[1], e); self.assertAlmostEqual(q[3], g, places=9)
+            early = [q for q in log if q[1] - q[0] < 60]; self.assertGreater(len(early), 5); self.assertFalse(any(x[2] == y[2] and x[0] < y[0] <= x[0] + 60 for x in log for y in log if x is not y)); self.assertTrue(all(q[3] >= take - 1e-9 or q[3] <= 1e-9 - cut for q in early if take and cut)); self.assertTrue(all(q[4] < q[3] for q in log))
+        flat = SimpleNamespace(**vars(pn)); flat.AO, flat.AC, flat.AH, flat.AL = (np.full(pn.AC.shape, 10.) for _ in range(4)); flat.AH[105, :] = 12.; flat.AL[105, :] = 8.; self.assertEqual(Y.target(flat, 100, 160, 1, 10., .1, .1), (105, 9.)); self.assertEqual(Y.target(flat, 100, 160, 1, 10., .1, 0), (105, 11.)); self.assertIsNone(Y.target(flat, 106, 160, 1, 10., .1, .1)); flat.AO[105, :] = 11.5; self.assertEqual(Y.target(flat, 100, 160, 1, 10., .1, 0), (105, 11.5))              # 兩個價位都到：先止蝕；開市已越過：用開市價
+
+    def test_surest(self):
+        x = lambda win, year, down: dict(net_win=win, yearly=year, drawdown=down); old = {Y.PLAIN: x(.71, .18, -.23), "甲": x(.9, .1, -.2), "乙": x(.8, .13, -.235), "丙": x(.85, .15, -.25)}; self.assertEqual(Y.surest(old)["chosen"], "乙"); new = {Y.PLAIN: x(.63, .18, -.32), "乙": x(.67, .13, -.32)}
+        self.assertEqual(Y.surest(old, new)["result"], "採用"); self.assertTrue(all(Y.surest(old, new | {"乙": u})["result"] == "保留現有做法" for u in (x(.65, .13, -.32), x(.7, .11, -.32), x(.7, .13, -.34))))
+
     def test_calmest(self):
         x = lambda year, down, good: dict(yearly=year, drawdown=down, good_year=good); old = {Y.SAME: x(.18, -.23, .89), "甲": x(.14, -.1, .9), "乙": x(.16, -.2, .9), "丙": x(.17, -.21, .9)}; self.assertEqual(Y.calmest(old)["chosen"], "乙"); new = {Y.SAME: x(.18, -.32, .78), "乙": x(.16, -.28, .78)}
         self.assertEqual(Y.calmest(old, new)["result"], "採用"); self.assertEqual(Y.calmest(old, new | {"乙": x(.16, -.295, .78)})["result"], "保留現有做法"); self.assertEqual(Y.calmest(old, new | {"乙": x(.14, -.2, .9)})["result"], "保留現有做法"); self.assertEqual(Y.calmest(old, new | {"乙": x(.17, -.2, .77)})["result"], "保留現有做法")

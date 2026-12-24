@@ -1,9 +1,10 @@
-"""短線勝率研究，第五、六、九、十輪改進：分開日子買入、分散行業；三項資料合計；更平穩的股票及多一兩隻；大市轉差時減少風險。規則見 WIN_RATE.md。
+"""短線勝率研究，第五、六、九、十、十一輪改進：分開日子買入、分散行業；三項資料合計；更平穩的股票及多一兩隻；大市轉差時減少風險；止賺及止蝕。規則見 WIN_RATE.md。
 
 用法：python win_steady.py ladder --data win_data 的輸出 --out win_filings 的輸出 --span old 或 new      第五輪：更穩守的買入方法
       python win_steady.py three  --data … --out …                                                  第六輪：三項資料合計，持有 60 日
       python win_steady.py calmer --data … --out … --span old 或 new                                第九輪：更平穩的股票、多一兩隻股票
       python win_steady.py safer  --data … --out … --span old 或 new                                第十輪：大市轉差時停買或離場
+      python win_steady.py exits  --data … --out … --span old 或 new                                第十一輪：止賺及止蝕
 """
 import argparse, fcntl, heapq, json, os, warnings
 import numpy as np, pandas as pd
@@ -13,11 +14,21 @@ HERE = os.path.dirname(os.path.abspath(__file__)); HOLD, STEP, SHIFTS = 60, 30, 
 WAYS = {"原本": (0, False), "分開日子": (STEP, False), "不同行業": (0, True), "兩樣都做": (STEP, True)}
 CALM, SIZES, NOW = (.5, .3, .2), (2, 3, 4), "最平穩 50%，2 隻"
 SAME = "現有：任何時候都買"
+PLAIN, EXITS = "現有：揸滿 60 日", {"止賺 5%": (.05, 0), "止賺 10%": (.1, 0), "止賺 15%": (.15, 0), "止賺 20%": (.2, 0), "止蝕 10%": (0, .1), "止蝕 15%": (0, .15), "止蝕 20%": (0, .2), "止賺 10%，止蝕 10%": (.1, .1), "止賺 15%，止蝕 15%": (.15, .15), "止賺 20%，止蝕 20%": (.2, .2)}
 
 
-def ladder(pn, score, can, kind, start, step=0, spread=False, k=2, hold=HOLD, capital=R.CAPITAL, stop=None, leave=None):
+def target(pn, t, e, i, p, take, cut):
+    """t 日開市以 p 買入之後，e 日開市之前第一次到價的日子及成交價；沒有到價就傳回 None。"""
+    on = pn.trade[t:e, i]; down = on & (pn.AL[t:e, i] <= p * (1 - cut)) if cut else np.zeros(e - t, bool); up = on & (pn.AH[t:e, i] >= p * (1 + take)) if take else np.zeros(e - t, bool); hit = down | up
+    if not hit.any():
+        return None
+    x = int(np.argmax(hit)); o = pn.AO[t + x, i] if x and np.isfinite(pn.AO[t + x, i]) else p; return t + x, float(min(o, p * (1 - cut)) if down[x] else max(o, p * (1 + take)))
+
+
+def ladder(pn, score, can, kind, start, step=0, spread=False, k=2, hold=HOLD, capital=R.CAPITAL, stop=None, leave=None, take=0., cut=0.):
     """k 注各自獨立：第 n 注在 start + n × step 那日開市買入，持有 hold 日後在開市賣出，同一個開市再買下一隻。score 愈細愈先買，用前一日收市的資料。
-    spread：不可以與其他注正在持有的股票屬於同一行業。stop：前一日收市有警號就不買；leave：收市有警號，下一個開市就賣出。傳回每日總值（由 start 起）及交易紀錄（買入日, 賣出日, 公司, 未扣費, 扣費後）。"""
+    spread：不可以與其他注正在持有的股票屬於同一行業。stop：前一日收市有警號就不買；leave：收市有警號，下一個開市就賣出。
+    take、cut：盤中止賺及止蝕（0 代表不設），同一日兩個價位都到，當作先止蝕。傳回每日總值（由 start 起）及交易紀錄（買入日, 賣出日, 公司, 未扣費, 扣費後）。"""
     pct, usd = R.costs(capital)["ibkr"]; stake = usd / k; cash = [stake] * k; V = np.full((k, pn.T - start), stake); have = [(-1, -1)] * k; until = {}; log = []; todo = [(start + n * step, n) for n in range(k)]
     while todo:
         t, n = heapq.heappop(todo)
@@ -37,6 +48,9 @@ def ladder(pn, score, can, kind, start, step=0, spread=False, k=2, hold=HOLD, ca
             e = t + int(np.argmax(leave[t:e - 1])) + 1
         while e < pn.T and e <= pn.last[i] and not pn.trade[e, i]:                                        # 停牌：等下一個真實成交價
             e += 1
+        hit = target(pn, t, min(e, pn.T), i, p, take, cut) if take or cut else None
+        if hit:                                                                                           # 盤中賣出，下一個開市再買另一隻
+            x, out = hit; w = q * out; f = R.fee(w, w / pn.PX[x, i], pct, usd); V[n, t - start:x - start] = left + q * pn.AC[t:x, i]; cash[n] = left + w - f; V[n, x - start:] = cash[n]; have[n] = (i, x); until[i] = e; log.append((t, x, i, out / p - 1, (w - f) / (v + c) - 1)); heapq.heappush(todo, (x + 1, n)); continue
         gone = pn.last[i] < min(e, pn.T - 1); e = int(pn.last[i]) + 1 if gone else e; V[n, t - start:] = left + q * pn.AC[t:, i][:pn.T - t]; have[n] = (i, e); until[i] = e
         if e < pn.T:
             out = pn.AC[e, i] if gone or np.isnan(pn.AO[e, i]) else pn.AO[e, i]; w = q * out; f = 0. if gone else R.fee(w, w / pn.PX[e, i], pct, usd); cash[n] = left + w - f; V[n, e - start:] = cash[n]; log.append((t, e, i, out / p - 1, (w - f) / (v + c) - 1)); heapq.heappush(todo, (e + gone, n))
@@ -104,6 +118,18 @@ def calmest(old, new=None):
     return r
 
 
+def exits(data, out, span):
+    first, until = H.SPLIT[span]; pn, s, can = prepare(data, out, until); return {PLAIN: look(pn, s, can, None, first, STEP, False)} | {n: look(pn, s, can, None, first, STEP, False, take=a, cut=b) for n, (a, b) in EXITS.items()}
+
+
+def surest(old, new=None):
+    """第十一輪登記的規則：每年回報至少有現有做法的三分之二，跌幅不可以差超過 1 點，選每宗勝率最高的；確認時勝率要高至少 3 點。"""
+    fine = lambda x, a: x["yearly"] >= a["yearly"] * 2 / 3 and x["drawdown"] >= a["drawdown"] - .01; ok = {n: x for n, x in old.items() if fine(x, old[PLAIN])}; best = max(ok, key=lambda n: ok[n]["net_win"]); r = dict(chosen=best)
+    if new:
+        a, b = new[best], new[PLAIN]; r["checks"] = {"每宗勝率高至少 3 點": a["net_win"] >= b["net_win"] + .03, "每年回報至少有三分之二": a["yearly"] >= b["yearly"] * 2 / 3, "平均最大跌幅沒有差超過 1 點": a["drawdown"] >= b["drawdown"] - .01}; r["result"] = "採用" if best != PLAIN and all(r["checks"].values()) else "保留現有做法"
+    return r
+
+
 def three(data, out):
     """第六輪：每一個交易日都當作買入日，比較兩個評分。"""
     p = T.Panel(data, out); b = D.load(data); low = B.short_items(p)["沽空比例（20 日）"]; both = T.three(p, low); good = p.full & np.isfinite(low) & np.isfinite(both); vol, moves = D.roll(b.R, 60).std().to_numpy(), H.moving(b.AC); can = (B.spread(b, p, np.ones(len(good)), good) == 1) & (H.place(vol, b.full) <= .5) & moves; y = D.forward(b, HOLD).astype(float); spans = {"2011-01 至 2018-07": ("2011-01-01", "2018-08-01"), "2018-08 至 2026": ("2018-08-30", "2027-01-01")}; r = {}
@@ -123,13 +149,15 @@ def merge(new):
             r["calmer_verdict"] = steadier(r["calmer_old"], r.get("calmer_new"))
         if "safer_old" in r:
             r["safer_verdict"] = calmest(r["safer_old"], r.get("safer_new"))
+        if "exits_old" in r:
+            r["exits_verdict"] = surest(r["exits_old"], r.get("exits_new"))
         f.seek(0); f.truncate(); json.dump(r, f, ensure_ascii=False, indent=1); return r
 
 
 if __name__ == "__main__":
-    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["ladder", "three", "calmer", "safer"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--span", choices=["old", "new"], default="old"); a = ap.parse_args(); q = lambda x: f"{100 * x:.1f}%"
+    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["ladder", "three", "calmer", "safer", "exits"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--span", choices=["old", "new"], default="old"); a = ap.parse_args(); q = lambda x: f"{100 * x:.1f}%"
     if a.stage != "three":
-        x = dict(ladder=rounds, calmer=calmer, safer=safer)[a.stage](a.data, a.out, a.span); v = merge({f"{a.stage}_{a.span}": x})[f"{a.stage}_verdict"]
+        x = dict(ladder=rounds, calmer=calmer, safer=safer, exits=exits)[a.stage](a.data, a.out, a.span); v = merge({f"{a.stage}_{a.span}": x})[f"{a.stage}_verdict"]
         for n, u in x.items():
             print(n, {k: (q(z) if k != "trades" else round(z, 1)) for k, z in u.items()})
         print(v)
