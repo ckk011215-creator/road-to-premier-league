@@ -6,7 +6,7 @@ sys.path[:0] = [os.path.dirname(os.path.abspath(__file__))]
 import test_win_next as base
 if base.D is not None:
     import numpy as np, pandas as pd
-    import win_calm as K, win_contests as P, win_data as D, win_flow as F, win_goal as G, win_model as M, win_second as Z, win_short as H, win_stop as X
+    import win_calm as K, win_contests as P, win_data as D, win_flow as F, win_goal as G, win_merge as Y, win_model as M, win_second as Z, win_short as H, win_stop as X
     from test_win_rate import cut, world
 
 
@@ -124,6 +124,14 @@ class Second(base.Sample):
         a, b = Z.WAYS; f = lambda w, n=.01: {F.EARLY: dict(net_win=w[0], net=0), F.NEW: dict(net_win=w[1], net=n)}; g = lambda t: {F.NEW: dict(t=t)}; make = lambda x, t=2.5: {a: {Z.NOW: f((.5, .5)), "挑選": x, "過濾": f((.52, .9)), "差距": g(t)}, b: {Z.NOW: f((.6, .6)), "挑選": f((.61, .9)), "過濾": f((.6, .9)), "差距": g(9)}}; good = f((.53, .51), .011); r = Z.judge(make(good)); self.assertEqual(r["chosen"], f"{a}；挑選"); self.assertIn("有改善", r["result"])
         for bad in (make(good, 2.49), make(f((.53, .5), .011)), make(f((.53, .51), .01))):
             self.assertIn("保留", Z.judge(bad)["result"])
+
+
+@unittest.skipIf(base.D is None, "未安裝研究用套件")
+class Merge(unittest.TestCase):
+    """第七十三輪。"""
+    def test_blend_by_hand(self):
+        can = np.array([[True, True, True, False]]); a, b, c, d = (np.array([x], float) for x in ([.1, .2, .3, 0], [3, 2, 1, 0], [5, 6, 4, 0], [1, 2, 3, 0])); ok, r = Y.blend({"沽空比例": a, "沽空 AI": b, "看圖 AI": c, "AI 穩守版": d}, can); one, two, three = r; np.testing.assert_array_equal(ok, can); np.testing.assert_allclose(r[one][0, :3], [2 / 3, 2 / 3, 2 / 3]); np.testing.assert_allclose(r[two][0, :3], [(1 / 3 + 2 / 3) / 2, (2 / 3 + 1) / 2, (1 + 1 / 3) / 2]); np.testing.assert_allclose(r[three][0, :3], [(1 + 3 + 2 + 1) / 12, (2 + 2 + 3 + 2) / 12, (3 + 1 + 1 + 3) / 12]); self.assertTrue(np.isnan(r[one][0, 3]))
+        c[0, 1] = np.nan; ok, r = Y.blend({"沽空比例": a, "沽空 AI": b, "看圖 AI": c, "AI 穩守版": d}, can); self.assertEqual(ok.sum(), 2); np.testing.assert_allclose(r[one][0, [0, 2]], [.75, .75])
 
 
 @unittest.skipIf(base.D is None, "未安裝研究用套件")
