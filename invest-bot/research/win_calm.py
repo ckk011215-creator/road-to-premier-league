@@ -110,7 +110,7 @@ def happened(b, record):
     for name, x in record.items():
         for day, m in x if name in at else ():
             t = int(np.searchsorted(b.days, day)) + LATE
-            if day[:1] == "2" and t < T and m >= 1.02:
+            if m and day[:1] == "2" and t < T and m >= 1.02:
                 r[SPLIT if any(abs(m / q - 1) <= .005 for q in RATIO) else BIG][t, at[name]] = True
     return r
 
