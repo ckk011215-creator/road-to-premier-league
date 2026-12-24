@@ -6,7 +6,7 @@ sys.path[:0] = [os.path.dirname(os.path.abspath(__file__))]
 import test_win_next as base
 if base.D is not None:
     import numpy as np
-    import win_next as N, win_short as H, win_trades as W
+    import win_next as N, win_short as H, win_trades as W, win_trades_ai as I
 SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "research", "trades.c")
 
 
@@ -51,6 +51,14 @@ class Trades(base.Sample):
         with self.spans():
             r = W.compare(p, m, can, N.TWO)
         self.assertEqual(set(r), {W.NOW, *W.WAYS, "與現有的名次相關"}); x = W.choose(r, N.OLD); self.assertIn(x["best"], W.WAYS); v = W.confirm(r, W.MAIN, N.NEW); self.assertEqual(len(v["checks"]), 3); q = W.picture(part, can, at, ms); self.assertAlmostEqual(sum(q["yearly"][days[-1][:4]][k] for k in ("buy", "sell", "rest")), 1.)
+
+    def test_ai_sees_only_the_last_published_month(self):
+        X = np.zeros((1, 1, 129), np.float32); at = lambda kind, big, when: kind * 16 + big * 4 + when; X[0, 0, at(3, 1, 1)], X[0, 0, at(0, 2, 3)] = 30, 70; X[0, 0, 64 + at(3, 1, 1)], X[0, 0, 64 + at(0, 2, 3)] = 3, 1; m = dict(zip(I.NAMES, I.mix(X)[0, 0])); self.assertEqual(len(m), 40); self.assertAlmostEqual(m["0.6 至 1 美仙，佔股數"], .3, 6); self.assertAlmostEqual(m["整數美仙，佔宗數"], .25, 6); self.assertAlmostEqual(m["20,000 至 200,000 美元，佔股數"], .7, 6); self.assertAlmostEqual(m["正常時間以外，佔宗數"], .25, 6); self.assertAlmostEqual(m["整數美仙，20,000 至 200,000 美元，佔股數"], .7, 6)
+        p = self.pool(); days = [str(d) for d in p.b.days]; ms = W.months(days[0][:7], days[-1][:7]); X = np.random.default_rng(0).gamma(2., 100., (len(ms), len(p.b.names), 129)).astype(np.float32); times = np.ones(p.b.AC.shape); a = I.Rows(p.b, p.S, times, ms, X); self.assertEqual(a.X.shape[1], len(a.names)); self.assertEqual(a.names[-40:], I.NAMES); t = 700; k = W.latest(days, ms)[t]; Y = X.copy(); Y[k + 1:] = np.random.default_rng(1).gamma(2., 100., Y[k + 1:].shape); b = I.Rows(p.b, p.S, times, ms, Y); z = a.t <= t; np.testing.assert_array_equal(a.X[z], b.X[z]); self.assertFalse(np.array_equal(np.nan_to_num(a.X), np.nan_to_num(b.X)))
+        d = a.t == t; i = a.i[d]; q = I.mix(X)[k, i, 3]; self.assertEqual(np.argsort(q).tolist(), np.argsort(a.X[d, -40 + 3]).tolist())
+
+    def test_ai_rules(self):
+        r = lambda **k: {n: dict(fifth={W.OLD: dict(t=k[n])}, two={W.OLD: dict(net_win=k[n] / 10, net=k[n] / 100)}) for n in k}; x = {W.NOW: 2.6, I.PLAIN: 2.4, I.RICH: 2.95}; self.assertTrue(I.go(r(**x), W.OLD)["go_on"]); self.assertFalse(I.go(r(**(x | {I.PLAIN: 2.7})), W.OLD)["go_on"]); v = I.confirm(r(**x), W.OLD); self.assertEqual(len(v["checks"]), 4); self.assertTrue(all(v["checks"].values())); self.assertFalse(all(I.confirm(r(**(x | {I.PLAIN: 3.})), W.OLD)["checks"].values()))
 
 
 if __name__ == "__main__":
