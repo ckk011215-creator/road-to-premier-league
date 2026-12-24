@@ -29,15 +29,17 @@ def merge(r):
     os.remove(f"{p}.lock"); return old | r
 
 
-def leave(pn, t, i, goal, hold, cap, side=SIDE):
-    """在 t 開市買入的股票，應該在哪一日開市賣出（未計停牌及除牌）。每日收市後看一次：扣除兩邊收費後賺夠 goal，或者已到第 hold 日而且不蝕，就在下一日開市賣出；最遲在 t + cap 賣出。goal 是 None 時與 win_wait.leave 相同。"""
+def leave(pn, t, i, goal, hold, cap, side=SIDE, gap=1):
+    """在 t 開市買入的股票，應該在哪一日開市賣出（未計停牌及除牌）。每日收市後看一次：扣除兩邊收費後賺夠 goal，或者已到第 hold 日而且不蝕，就在下一日開市賣出；最遲在 t + cap 賣出。goal 是 None 時與 win_wait.leave 相同。gap 大過 1 時（第一百零九輪），只有每隔 gap 日的收市後才看一次，全部股票同一日看；到了最長日數，就在之後第一次看的時候決定賣出。"""
+    if gap > 1:
+        d = np.arange(t, min(t + cap + gap - 1, pn.T, int(pn.last[i]) + 1)); net = pn.AC[d, i] * (1 - side) ** 2 / W.price(pn, t, i) - 1; day = d - t + 1; hit = (d % gap == 0) & ((day >= cap) | ((day >= hold) & (net >= 0)) | (False if goal is None else net >= goal)); return int(d[hit.argmax()]) + 1 if hit.any() else t + cap + gap - 1
     z = min(t + cap - 1, pn.T - 1, int(pn.last[i])); net = pn.AC[t:z + 1, i] * (1 - side) ** 2 / W.price(pn, t, i) - 1; hit = net >= 0; hit[:hold - 1] = False
     if goal is not None:
         hit |= net >= goal
     return t + int(hit.argmax()) + 1 if hit.any() else t + cap
 
 
-def plan(pn, score, can, start, goal, hold, cap, k=K, side=SIDE):
+def plan(pn, score, can, start, goal, hold, cap, k=K, side=SIDE, gap=1):
     """與 win_wait.plan 相同，只是每份資金何時賣出由 leave 決定。"""
     todo, until, r = [(start + n * (hold // k), n) for n in range(k)], {}, []
     while todo:
@@ -47,17 +49,17 @@ def plan(pn, score, can, start, goal, hold, cap, k=K, side=SIDE):
         s = np.where(can[t - 1], score[t - 1], np.nan); s[[i for i, e in until.items() if e >= t]] = np.nan; i = int(np.nanargmin(s)) if np.isfinite(s).any() else -1
         if i < 0 or not pn.trade[t, i]:
             heapq.heappush(todo, (t + 1, n)); continue
-        e = leave(pn, t, i, goal, hold, cap, side)
+        e = leave(pn, t, i, goal, hold, cap, side, gap)
         while e < pn.T and e <= pn.last[i] and not pn.trade[e, i]:
             e += 1
         gone = bool(pn.last[i] < min(e, pn.T - 1)); e = int(pn.last[i]) + 1 if gone else e; until[i] = e; r.append((t, e, n, i, gone)); heapq.heappush(todo, (e + gone, n))
     return r
 
 
-def tell(pn, deals, start, hold, cap, index, part=1., pooled=False, k=K):
+def tell(pn, deals, start, hold, cap, index, part=1., pooled=False, k=K, side=SIDE):
     """一個戶口的統計數字。由最後一份買入那日起計。勝率另外列出「把完結時已經過了期滿日而仍未賣出的，全部當作輸」。"""
-    a = hold // k * (k - 1) - 1; v = P.account(pn, deals, start, part, k, SIDE, pooled=pooled)[a:]; done = [x for x in deals if x[1] < pn.T]; stuck = sum(pn.T - t > hold for t, e, *_ in deals if e >= pn.T)
-    net = np.array([(1 - SIDE) * (pn.AC[e, i] if gone else (1 - SIDE) * W.price(pn, e, i)) / W.price(pn, t, i) - 1 for t, e, _, i, gone in done]); days = np.array([e - t for t, e, *_ in done])
+    a = hold // k * (k - 1) - 1; v = P.account(pn, deals, start, part, k, side, pooled=pooled)[a:]; done = [x for x in deals if x[1] < pn.T]; stuck = sum(pn.T - t > hold for t, e, *_ in deals if e >= pn.T)
+    net = np.array([(1 - side) * (pn.AC[e, i] if gone else (1 - side) * W.price(pn, e, i)) / W.price(pn, t, i) - 1 for t, e, _, i, gone in done]); days = np.array([e - t for t, e, *_ in done])
     return U.later(v / v[0], net, index) | dict(net=float(net.mean()), strict=float((net > 0).sum() / (len(net) + stuck)), held=float(days.mean()), late=float((days > hold + 5).mean()), full=float((days >= cap).mean()), lose=float(net[net <= 0].mean()) if (net <= 0).any() else 0., gain=float(net[net > 0].mean()) if (net > 0).any() else 0., monthly=float(len(net) / (len(v) / 21)))
 
 
