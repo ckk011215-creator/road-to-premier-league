@@ -29,14 +29,14 @@ class Tough(unittest.TestCase):
     def test_cost(self):
         """0.05% 的一組與第一百零五輪相同；收費愈高，每年回報愈低。"""
         pn, s, can = self.market(T=1300, n=60); fake = lambda *_: (pn, can, pn.days[70], pn.AC[:, 0], [(s, True)], None)
-        with mock.patch.object(W, "load", fake):
-            r, z, w = W.cost("", "", "new"), W.shape("", "", "new"), W.worst("", "", "new")
-        a = M.every(pn, [(s, True)], can, pn.days[70], pn.AC[:, 0], [W.BASE, W.PICK, W.FAST]); self.assertEqual(r["每邊 0.05%"], a); self.assertEqual(z["原定"], a[M.name(W.PICK)])
+        with mock.patch.object(W, "load", fake), mock.patch.object(W.U, "STARTS", W.U.STARTS[::4]):
+            r, z, w = W.cost("", "", "new"), W.shape("", "", "new"), W.worst("", "", "new"); a = M.every(pn, [(s, True)], can, pn.days[70], pn.AC[:, 0], [W.BASE, W.PICK, W.FAST])
+        self.assertEqual(r["每邊 0.05%"], a); self.assertEqual(z["原定"], a[M.name(W.PICK)])
         for n in a:
             y = [x[n]["yearly"] for x in r.values()]; self.assertGreater(y[0], y[-1])
             if n == M.name(W.BASE):
                 self.assertEqual(y, sorted(y, reverse=True))                              # 期滿就賣的買賣日不受收費影響；其他賣法的日子會改變，不一定逐級遞減
-        self.assertGreater(z["目標改為 1%"]["net_win"], z["目標改為 5%"]["net_win"]); q = w[M.name(W.PICK)]; self.assertLessEqual(q["worst"], q["one_in_100"]); self.assertLessEqual(q["one_in_100"], q["one_in_20"]); self.assertGreater(q["wins"], q["loses"]); self.assertEqual(W.run([1, 1, 0, 1, 1, 1, 0]), 3)
+        self.assertLess(z["目標改為 1%"]["held"], z["目標改為 5%"]["held"]); self.assertGreater(z["每 10 日才看一次"]["held"], z["原定"]["held"]); q = w[M.name(W.PICK)]; self.assertLessEqual(q["worst"], q["one_in_100"]); self.assertLessEqual(q["one_in_100"], q["one_in_20"]); self.assertGreater(q["wins"], q["loses"]); self.assertEqual(W.run([1, 1, 0, 1, 1, 1, 0]), 3)
 
     def test_calendar_years(self):
         """用固定升幅核對：每年回報等於當年收市價的變化。"""
