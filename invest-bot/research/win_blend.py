@@ -5,7 +5,9 @@
   python win_blend.py test  --data … --out … --ai …                                                   五個版本比較，寫入結果檔
 """
 import argparse, json, os, time, warnings
-import numpy as np, pandas as pd
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
+import numpy as np
 import win_data as D, win_exam as X, win_filings as S, win_filings_test as T, win_lessons as L, win_model as M, win_more as W, win_short as H
 
 HERE = os.path.dirname(os.path.abspath(__file__)); FIRST, LAST, NEED = 2013, 2026, 2.5       # 由哪一年開始預測；採用一項資料所需的 t 值（不重疊）
@@ -19,16 +21,18 @@ def short_items(p):
 
 
 def candidates(p):
-    """76 項資料：（名稱, 組別, 逐格數值）。逐項計算，避免佔用太多記憶體。"""
-    for n in D.FEATURES:
-        yield n, L.KIND[n], p.item(n)
-    for n, x in W.features(np.load(f"{p.data}/base.npz")).items():
-        yield n, next(g for g, k in MORE.items() if any(n.startswith(q) or (g == "季節" and q in n) for q in k)), x[p.t, p.i]
-    F = np.load(f"{p.out}/filings.npy")
-    for j, n in enumerate(S.NAMES):
-        yield n, S.FEATURES[n][0], p.flat(F[j])
-    for n, v in short_items(p).items():
-        yield n, "沽空", v
+    """76 項資料：{名稱: 組別}，以及第二批 16 項的「日 × 公司」數值（要一次過計算）。"""
+    more = {n: x[p.t, p.i].astype(np.float32) for n, x in W.features(np.load(f"{p.data}/base.npz")).items()}
+    return {n: L.KIND[n] for n in D.FEATURES} | {n: next(g for g, k in MORE.items() if any(n.startswith(q) or (g == "季節" and q in n) for q in k)) for n in more} | {n: S.FEATURES[n][0] for n in S.NAMES} | {n: "沽空" for n in short_items(p)}, more
+
+
+def both(p, q):
+    """由名次 q 計出每日買最高五分之一、最低五分之一的額外回報（與當日有這項資料的全部成分股比較）。"""
+    y = p.y[H.HOLD]; ok = np.isfinite(q) & np.isfinite(y) & (p.t < p.T - H.HOLD - 2); t, y, q = p.t[ok], y[ok], q[ok]; f = lambda k: (np.bincount(t[k], y[k], p.T), np.bincount(t[k], minlength=p.T)); every, n = f(slice(None)); return [np.where((c > 4) & (n > 50), s / np.maximum(c, 1) - every / np.maximum(n, 1), np.nan) for s, c in (f(q > .8), f(q <= .2))]
+
+
+def _item(n):
+    p, more = _shared; v = p.item(n) if n in D.FEATURES else more[n] if n in more else p.flat(np.load(f"{p.out}/filings.npy", mmap_mode="r")[S.NAMES.index(n)]) if n in S.FEATURES else short_items(p)[n]; q = p.rank(v).astype(np.float32); return n, q, both(p, q)
 
 
 def choose(gaps, days, year):
@@ -52,11 +56,13 @@ def average(ranks, group, chosen):
         warnings.simplefilter("ignore"); v = np.stack([np.nanmean(np.stack(x), 0) for x in g.values()]); return np.where(np.isfinite(v).sum(0) >= len(v) / 2, np.nanmean(v, 0), np.nan)
 
 
-def yearly(p):
+def yearly(p, workers=4):
     """乙：每年揀選再平均。沒有一項達標的年份就用甲。"""
-    gaps, ranks, group = {}, {}, {}
-    for n, g, v in candidates(p):
-        ranks[n], group[n] = p.rank(v).astype(np.float32), g; gaps[n, 1], gaps[n, -1] = p.gap(v), p.gap(v, low=0, high=.2)
+    global _shared
+    group, more = candidates(p); _shared = p, more; gaps, ranks = {}, {}
+    with ProcessPoolExecutor(workers, mp_context=get_context("fork")) as pool:
+        for n, q, (high, low) in pool.map(_item, group):
+            ranks[n], gaps[n, 1], gaps[n, -1] = q, high, low
     out, used = np.full(len(p.t), np.nan), {}
     for y in range(FIRST, LAST + 1):
         c = choose(gaps, p.days, y); k = p.year[p.t] == y; used[y] = c; out[k] = average({n: ranks[n][k] for n, _ in c}, group, c) if c else ranks["沽空比例（20 日）"][k]

@@ -7,6 +7,7 @@
   python win_short.py check   …                                                   成分股的事後核實：不重疊計算、逐年、不同隻數
   python win_short.py path    … --span old 或 new                                 模擬戶口，與隨便抽比較
   python win_short.py longer  … --span old 或 new                                 第三輪改進：持有更久、只在大市向好時買入
+  python win_short.py everyday …                                                  第三輪的核實：每一個交易日都當作買入日
 """
 import argparse, fcntl, json, os, warnings
 import numpy as np, pandas as pd
@@ -50,8 +51,8 @@ def place(score, can):
 
 class Group:
     """一批公司：can 是每日可以選的格；y 是之後 20 日的回報（t+1 開市買，未扣費）；short 是沽空比例。"""
-    def __init__(self, days, can, y, short, vol, moves):
-        self.days = days; self.can = can & np.isfinite(y) & np.isfinite(short); self.can[len(days) - HOLD - 2:] = False; self.y, self.short, self.moves = y, short, moves; self.calm = place(vol, can) <= .5; self.rank = place(-short, self.can)
+    def __init__(self, days, can, y, short, vol, moves, hold=HOLD):
+        self.days = days; self.can = can & np.isfinite(y) & np.isfinite(short); self.can[len(days) - hold - 2:] = False; self.y, self.short, self.moves = y, short, moves; self.calm = place(vol, can) <= .5; self.rank = place(-short, self.can)
 
     def gap(self, low=.8, high=1., win=False, within=None):
         """每日：沽空比例最低的五分之一，減去當日整批公司的平均。"""
@@ -137,6 +138,22 @@ def longer(data, out, span, times=60):
     return r
 
 
+def everyday(data, out):
+    """第三輪的核實：模擬戶口只有很少買入日，運氣影響很大。這裏把每一個交易日都當作買入日，與同一日、同一範圍全部公司的平均比較。"""
+    b = D.load(data); s, moves, vol = ratio(np.load(f"{out}/short.npy").astype(float)), moving(b.AC), D.roll(b.R, 60).std().to_numpy(); calm = place(vol, b.full) <= .5; m = pd.Series(b.AC[:, b.spy].astype(float)); bull, r = (m > m.rolling(200).mean()).to_numpy()[:, None], {}; two = {"2009-09 至 2018-07": (FIRST, MIDDLE), "2018-08 至 2026": ("2018-08-30", LAST)}; year = np.array([int(d[:4]) for d in b.days])
+    for h in LONGER:
+        for name, gate in (("任何時候", True), ("大市在 200 日線之上", bull)):
+            g = Group(b.days, b.full & calm & moves & gate, D.forward(b, h).astype(float), s, vol, moves, h); n = g.can.sum(1); mean = lambda v: np.where(n > 30, np.where(g.can, v, 0).sum(1) / np.maximum(n, 1), np.nan)
+            for way, (k, fee) in list(WAYS.items())[::2]:
+                cost = R.round_trip(k, *R.costs()[fee]); t, i = g.pick(s, g.can, k); each = lambda v: np.where(np.bincount(t, minlength=len(n)) == k, np.bincount(t, v[t, i], len(n)) / k, np.nan); a, w, p, q = each(g.y) - cost, each((g.y > cost).astype(float)), mean(g.y) - cost, mean(g.y > cost); x = {}
+                for span, (c, e) in two.items():
+                    z = (b.days >= c) & (b.days < e) & np.isfinite(a) & np.isfinite(p); d, u = (np.where(z, v, np.nan)[(b.days >= c) & (b.days < e)] for v in (a - p, w - q)); x[span] = dict(net_win=float(w[z].mean()), pool_win=float(q[z].mean()), win_t=apart(u, h), net=float(a[z].mean()), pool_net=float(p[z].mean()), net_t=apart(d, h), days=int(z.sum()))
+                if h == LONGER[-1] and gate is True:
+                    x["years"] = {str(y): [float(w[z].mean()), float(q[z].mean()), float(a[z].mean()), float(p[z].mean())] for y in range(2009, 2027) for z in [(year == y) & (b.days >= FIRST) & np.isfinite(a) & np.isfinite(p)] if z.any()}
+                r[f"{way}｜{h} 日｜{name}"] = x
+    return r
+
+
 def better(r, way="2 隻，IBKR 收費"):
     """第三輪登記的四個條件：與原本版本（20 日、任何時候）比較，並勝過隨便抽。傳回 {版本: 四個條件}。"""
     base = r[f"{way}｜20 日｜任何時候"]["version"]; f = lambda x: {"勝率較高": x["version"]["net_win"] > base["net_win"], "每年回報較高": x["version"]["yearly"] > base["yearly"], "最大跌幅沒有變差": x["version"]["drawdown"] >= base["drawdown"], "勝率及每宗平均都高於隨便抽": all(x["version"][m] > x["luck"][m] for m in ("net_win", "net"))}
@@ -156,11 +173,15 @@ def show(r):
 
 
 if __name__ == "__main__":
-    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["outside", "check", "path", "longer"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--dry", action="store_true"); ap.add_argument("--span", choices=["old", "new"], default="new"); a = ap.parse_args()
+    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["outside", "check", "path", "longer", "everyday"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); ap.add_argument("--dry", action="store_true"); ap.add_argument("--span", choices=["old", "new"], default="new"); a = ap.parse_args()
     if a.stage == "path":
         r = path(a.data, a.out, a.span); print(r["days"], r["index"]); merge({f"path_{a.span}": r})
         for n, v in r["versions"].items():
             x = v[v["home"]]; print(f"{n}：總回報 {100 * x['total']:+.0f}%（{100 * x['total_low']:+.0f} 至 {100 * x['total_high']:+.0f}），每年 {100 * x['yearly']:+.1f}%，最大跌幅 {100 * x['drawdown']:.0f}%，勝率 {100 * x['net_win']:.1f}%，每宗 {100 * x['net']:+.2f}%；贏到 {100 * v['beats']['total']:.0f}% 隨便抽")
+    elif a.stage == "everyday":
+        r = everyday(a.data, a.out); merge({"everyday": r})
+        for n, x in r.items():
+            print(n, "；".join(f"{k} 勝率 {100 * v['net_win']:.1f}%（平均 {100 * v['pool_win']:.1f}%，t {v['win_t']:.2f}）每宗 {100 * v['net']:+.2f}%（{100 * v['pool_net']:+.2f}%，t {v['net_t']:.2f}）" for k, v in x.items() if k != "years"), "｜".join(f"{y} {100 * v[0]:.0f}/{100 * v[1]:.0f}" for y, v in x.get("years", {}).items()))
     elif a.stage == "longer":
         r = longer(a.data, a.out, a.span); merge({f"longer_{a.span}": r}); q = better(r) | better(r, "10 隻，免佣券商")
         for n, x in r.items():

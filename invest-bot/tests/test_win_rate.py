@@ -158,14 +158,49 @@ class Whole(unittest.TestCase):
 
     def test_low_short_paper_trades(self):
         """低沽空版的虛擬交易：只買較平穩、會郁動、沽空比例最低的兩隻，次日開市價買入，而且不受之後的數據影響。"""
-        b, start = self.b, "2013-03-01"; rng = np.random.default_rng(6); S = np.stack([rng.uniform(1, 5, b.full.shape), np.full(b.full.shape, 10.)]); rule = json.load(open(f"{Z.HERE}/results/win_rate_short.json"))["forward"]; rows, days, nxt = Z.record(b, S, rule, start, 160.); T = len(b.days); at = {d: n for n, d in enumerate(b.days)}; name = {n: j for j, n in enumerate(b.names)}
-        self.assertEqual((rule["k"], rule["hold"], rule["days"], rule["need"], rule["still"]), (2, K.HOLD, 20, 15, K.STILL)); self.assertEqual(rows[0]["bought"], start); self.assertEqual(len(days), T - at[start]); self.assertEqual(nxt["after"], b.days[-1]); self.assertEqual(sum(d["done"] for d in days), T - 20 - at[start]); ratio = K.ratio(S); vol = D.roll(b.R, 60).std().to_numpy(); moves = K.moving(b.AC)
+        b, start = self.b, "2012-03-01"; rng = np.random.default_rng(6); S = np.stack([rng.uniform(1, 5, b.full.shape), np.full(b.full.shape, 10.)]); rule = json.load(open(f"{Z.HERE}/results/win_rate_short.json"))["forward"]; rows, days, nxt = Z.record(b, S, rule, start, 160.); T = len(b.days); at = {d: n for n, d in enumerate(b.days)}; name = {n: j for j, n in enumerate(b.names)}
+        self.assertEqual((rule["k"], rule["holds"], rule["days"], rule["need"], rule["still"]), (2, [60, K.HOLD], 20, 15, K.STILL)); self.assertEqual(rows[0]["bought"], start); self.assertEqual(len(days), T - at[start]); self.assertEqual(nxt["after"], b.days[-1]); ratio = K.ratio(S); vol = D.roll(b.R, 60).std().to_numpy(); moves = K.moving(b.AC); m = pd.Series(b.AC[:, b.spy].astype(float)); up = (m > m.rolling(200).mean()).to_numpy(); self.assertEqual({up[at[d["bought"]] - 1] for d in days}, {True, False})
+        for h in rule["holds"]:
+            self.assertEqual(sum(d[str(h)]["done"] for d in days), T - h - at[start])
         for x in rows:
-            t, i = at[x["bought"]], name[x["ticker"]]; q = pd.Series(np.where(b.full[t - 1], vol[t - 1], np.nan)).rank(pct=True).to_numpy(); ok = b.full[t - 1] & (q <= .5) & moves[t - 1]; self.assertTrue(ok[i]); self.assertLessEqual(ratio[t - 1, i], np.sort(ratio[t - 1][ok])[1]); self.assertTrue(b.trade[t, i]); self.assertLess(x["net"], x["gross"])
-            if x["done"] and np.isfinite(b.AO[[t, t + 20], i]).all():
-                self.assertAlmostEqual(x["gross"], float(b.AO[t + 20, i]) / float(b.AO[t, i]) - 1, places=9)
-        s = Z.summary(rows, days); self.assertEqual(s["finished"] + s["open"], len(rows)); self.assertLess(abs(s["signal"]), .02)                    # 隨機數據不應該有訊號
-        T = 880; part = D.prepare(cut(SimpleNamespace(**{k: getattr(b, k) for k in RAW}), T)); c = Z.record(part, S[:, :T], rule, start, 160.)[0]; self.assertEqual([(x["bought"], x["ticker"]) for x in c], [(x["bought"], x["ticker"]) for x in rows][:len(c)]); self.assertGreater(len(c), 80)
+            t, i = at[x["bought"]], name[x["ticker"]]; q = pd.Series(np.where(b.full[t - 1], vol[t - 1], np.nan)).rank(pct=True).to_numpy(); ok = b.full[t - 1] & (q <= .5) & moves[t - 1]; self.assertTrue(ok[i]); self.assertLessEqual(ratio[t - 1, i], np.sort(ratio[t - 1][ok])[1]); self.assertTrue(b.trade[t, i]); self.assertEqual(x["up"], up[t - 1])
+            for h in rule["holds"]:
+                y = x[str(h)]; self.assertLess(y["net"], y["gross"]); self.assertEqual(y["done"], t + h < T)
+                if y["done"] and np.isfinite(b.AO[[t, t + h], i]).all():
+                    self.assertAlmostEqual(y["gross"], float(b.AO[t + h, i]) / float(b.AO[t, i]) - 1, places=9)
+        s = Z.summary(rows, days, rule["holds"]); self.assertEqual(s["20"]["finished"] + s["20"]["open"], len(rows)); self.assertGreater(s["20"]["finished"], s["60"]["finished"]); self.assertLess(abs(s["20"]["signal"]), .02)                    # 隨機數據不應該有訊號
+        only = [x["60"]["net"] for x in rows if x["60"]["done"] and x["up"]]; self.assertAlmostEqual(s["60"]["up_net"], float(np.mean(only))); empty = Z.summary([], [], rule["holds"]); self.assertIsNone(empty["60"]["win"]); self.assertEqual(empty["60"]["finished"], 0)
+        T = 880; part = D.prepare(cut(SimpleNamespace(**{k: getattr(b, k) for k in RAW}), T)); c = Z.record(part, S[:, :T], rule, start, 160.)[0]; self.assertEqual([(x["bought"], x["ticker"], x["up"]) for x in c], [(x["bought"], x["ticker"], x["up"]) for x in rows][:len(c)]); self.assertGreater(len(c), 80)
+
+    def test_short_files_must_be_complete(self):
+        """沽空檔案未公布或者不齊全就停止，不可以用缺少一日的數據計分；已下載的不會再下載。"""
+        old = S.get
+        with tempfile.TemporaryDirectory() as path:
+            try:
+                asked = []; S.get = lambda url, agent: asked.append(url) or b"x" * 200_000; Z.fetch(["2026-12-01", "2026-12-02"], path, "test"); Z.fetch(["2026-12-01", "2026-12-02"], path, "test"); self.assertEqual(len(asked), 2); self.assertIn("20261201", asked[0])
+                for bad in (None, b"", b"x" * 500):
+                    S.get = lambda url, agent: bad
+                    with self.assertRaises(SystemExit):
+                        Z.fetch(["2026-12-03"], path, "test")
+                self.assertFalse(os.path.exists(f"{path}/2026-12-03.txt.gz"))
+            finally:
+                S.get = old
+
+    def test_every_day_is_a_buying_day(self):
+        """第三輪的核實：每日買兩隻的平均，與逐日手算相同。"""
+        rng = np.random.default_rng(12); b = D.prepare(world(760, 90, 13)); S = np.stack([rng.uniform(1, 5, b.full.shape), np.full(b.full.shape, 10.)]).astype(np.float32); keep = K.FIRST, K.MIDDLE
+        with tempfile.TemporaryDirectory() as path:
+            np.save(f"{path}/short.npy", S)
+            try:
+                K.FIRST, K.MIDDLE = "2011-06-01", "2012-06-01"; D.load, load = (lambda _: b), D.load; r = K.everyday("", path)
+            finally:
+                K.FIRST, K.MIDDLE = keep; D.load = load
+        ratio, moves, vol, y = K.ratio(S.astype(float)), K.moving(b.AC), D.roll(b.R, 60).std().to_numpy(), D.forward(b, 60).astype(float); cost = R.round_trip(2, *R.costs()["ibkr"]); a, w, q = [], [], []
+        for t in np.flatnonzero((b.days >= "2011-06-01") & (b.days < "2012-06-01")):
+            calm = pd.Series(np.where(b.full[t], vol[t], np.nan)).rank(pct=True).to_numpy() <= .5; ok = np.flatnonzero(b.full[t] & calm & moves[t] & np.isfinite(ratio[t]) & np.isfinite(y[t])); best = ok[np.argsort(ratio[t, ok], kind="stable")[:2]]
+            if len(ok) > 30:
+                a.append(y[t, best].mean() - cost); w.append((y[t, best] > cost).mean()); q.append((y[t, ok] > cost).mean())
+        x = r["2 隻，IBKR 收費｜60 日｜任何時候"]["2009-09 至 2018-07"]; self.assertEqual(len(a), x["days"]); self.assertGreater(len(a), 200); self.assertAlmostEqual(np.mean(a), x["net"], places=7); self.assertAlmostEqual(np.mean(w), x["net_win"]); self.assertAlmostEqual(np.mean(q), x["pool_win"])
 
     def test_longer_holding(self):
         """第三輪：持有愈久，收費攤得愈薄；沽空數據是隨機的，所以不應該明顯勝過隨便抽。"""
@@ -379,6 +414,13 @@ class Blend(unittest.TestCase):
         way = "較平穩的一半，2 隻，IBKR 收費"; old, new = N.SPANS
         def x(t, extra, win, net): return dict(top={old: dict(t=t), new: dict(extra=extra)}, small={way: {"評分最高": {new: dict(net_win=win, net=net)}, "隨便抽": {new: dict(net_win=.5, net=.001)}}})
         r = {N.A: x(2, .002, .52, .002), N.B: x(3, .004, .55, .004), N.C: x(1, .009, .9, .09)}; v = N.verdict(r); self.assertEqual(v["chosen"], N.B); self.assertIn("有改善", v["result"]); r[N.B] = x(3, .004, .49, .004); self.assertEqual(N.verdict(r)["result"], "保留版本甲"); r[N.A] = x(4, .002, .52, .002); self.assertEqual(N.verdict(r)["result"], "保留版本甲")
+
+    def test_both_sides(self):
+        """最高及最低五分之一的額外回報，與逐日手算相同；最後 22 日未有結果，不計。"""
+        rng = np.random.default_rng(11); T, n = 60, 80; t = np.repeat(np.arange(T), n); y = rng.normal(0, .05, T * n); q = np.concatenate([rng.permutation(n) + 1. for _ in range(T)]) / n; y[5], q[9] = np.nan, np.nan; p = SimpleNamespace(t=t, T=T, y={20: y}); high, low = N.both(p, q); ok = np.isfinite(y) & np.isfinite(q)
+        for d in (0, 17, 37):
+            k = ok & (t == d); self.assertAlmostEqual(high[d], y[k & (q > .8)].mean() - y[k].mean()); self.assertAlmostEqual(low[d], y[k & (q <= .2)].mean() - y[k].mean())
+        self.assertTrue(np.isnan(high[T - 22:]).all()); self.assertTrue(np.isfinite(high[:T - 22]).all())
 
     def test_groups_cover_every_item(self):
         names = [n for n in ("預計 2 至 20 日後除淨", "五年成交量趨勢", "三年前至一年前升跌", "一年半前至一年前升跌", "2 至 5 年前同一個月份回報")]; g = [next(k for k, q in N.MORE.items() if any(n.startswith(z) or (k == "季節" and z in n) for z in q)) for n in names]; self.assertEqual(g, ["派息", "成交量", "長期反轉", "長期反轉", "季節"])
