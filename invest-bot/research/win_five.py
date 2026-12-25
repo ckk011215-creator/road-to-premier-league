@@ -6,8 +6,8 @@ import argparse, fcntl, json, os, warnings
 import numpy as np
 import win_core as C, win_map as M, win_match as A, win_order as X, win_range as G, win_rate as R, win_safe as S
 
-HERE = os.path.dirname(os.path.abspath(__file__)); SIZES, RULES, CAPITAL = (3, 5, 10), {"新賣法": X.PICK, "各持有 60 日": X.BASE}, 160; SMALL = "每單最少 0.35 美元"; LOW, ANY = "沽空比例最低", "隨便買"
-FEES = {"每邊 0.05%": .0005, "每邊 0.10%": .001, "每邊 0.20%": .002, SMALL: None}; MAIN = "每邊 0.05%"; FULL, HALF, SAFE, INDEX = "全數投入", "投入 50%", "投入 50%，標普 500 低於 200 日線就停止買入", "標準普爾 500 指數（連股息）"
+HERE = os.path.dirname(os.path.abspath(__file__)); SIZES, RULES, CAPITAL = (3, 5, 10), {"新賣法": X.PICK, "各持有 60 日": X.BASE}, 160; SMALL, PIECE = "每單最少 0.35 美元，最多成交額 1%", "碎股，成交額 1%"; LOW, ANY = "沽空比例最低", "隨便買"
+FEES = {"每邊 0.05%": .0005, "每邊 0.10%": .001, "每邊 0.20%": .002, SMALL: None, PIECE: .0105}; MAIN = "每邊 0.05%"; FULL, HALF, SAFE, INDEX = "全數投入", "投入 50%", "投入 50%，標普 500 低於 200 日線就停止買入", "標準普爾 500 指數（連股息）"
 
 
 def merge(r):
@@ -18,8 +18,8 @@ def merge(r):
 
 
 def side(fee, k):
-    """每邊收費佔成交額的比例。每單最少 0.35 美元：以 CAPITAL 英鎊分成 k 份計算，另加買賣差價等每邊 0.05%。"""
-    return FEES[fee] if FEES[fee] else FEES[MAIN] + .35 / (CAPITAL * R.FX / k)
+    """每邊收費佔成交額的比例。每單最少 0.35 美元、最多成交額 1%：以 CAPITAL 英鎊分成 k 份計算，另加買賣差價等每邊 0.05%。"""
+    return FEES[fee] if FEES[fee] else FEES[MAIN] + min(.35 / (CAPITAL * R.FX / k), .01)
 
 
 def name(k, rule):

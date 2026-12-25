@@ -14,7 +14,7 @@ class Five(unittest.TestCase):
     market = other.Luck.market
 
     def test_smallest_fee_depends_on_the_size_of_each_order(self):
-        self.assertEqual(G.side(G.MAIN, 3), .0005); a, b = G.side(G.SMALL, 5), G.side(G.SMALL, 10); self.assertAlmostEqual(b - .0005, 2 * (a - .0005)); self.assertAlmostEqual(a, .0005 + .35 / (160 * G.R.FX / 5))
+        self.assertEqual(G.side(G.MAIN, 3), .0005); a, b, c = (G.side(G.SMALL, k) for k in (3, 5, 10)); self.assertAlmostEqual((b - .0005) / (a - .0005), 5 / 3); self.assertAlmostEqual(b, .0005 + .35 / (160 * G.R.FX / 5)); self.assertAlmostEqual(c, .0105); self.assertEqual(G.side(G.PIECE, 3), .0105)
 
     def test_number_of_shares_held(self):
         pn, s, can = self.market(T=900, n=40); pn.names = [str(i) for i in range(40)]; high = np.ones(900, bool)
@@ -23,7 +23,7 @@ class Five(unittest.TestCase):
                 g, d, cap = X.days(rule, 1); held = np.zeros(900, int)
                 for t, e, *_ in X.plan(pn, s, can, 300, g, d, cap, k=k): held[t:e] += 1
                 self.assertEqual(held.max(), k); self.assertEqual(held[300 + d // k * (k - 1) + 1], k)
-        x = list(G.accounts(pn, s, can, 300, 1, high)); self.assertEqual(len(x), 3 * 2 * (4 + 2)); half = [v for n, f, p, v, _ in x if p == G.HALF][0]; full = [v for n, f, p, v, _ in x if p == G.FULL and f == G.MAIN][0]; self.assertLess(np.std(np.diff(half) / half[:-1]), np.std(np.diff(full) / full[:-1]))
+        x = list(G.accounts(pn, s, can, 300, 1, high)); self.assertEqual(len(x), 3 * 2 * (5 + 2)); half = [v for n, f, p, v, _ in x if p == G.HALF][0]; full = [v for n, f, p, v, _ in x if p == G.FULL and f == G.MAIN][0]; self.assertLess(np.std(np.diff(half) / half[:-1]), np.std(np.diff(full) / full[:-1]))
 
     def test_calendar_years(self):
         d = np.datetime64("2019-06-01") + np.arange(900); v = 1.001 ** np.arange(900); r = G.by_year(d, v); self.assertEqual(list(r), [2020, 2021 - 0] if len([x for x in d if str(x)[:4] == "2021"]) >= 200 else [2020]); self.assertAlmostEqual(r[2020], 1.001 ** 366 - 1)
