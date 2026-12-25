@@ -3,12 +3,14 @@
 揀股與低沽空版（forward_short.py）完全相同：標普 500 成分股較平穩的一半之中，撇除幾乎不動的，買過去 20 日場外沽空比例最低而未持有的一隻。
 資金分為 10 份，每隔幾個交易日用一份在開市時買入；持有滿日數後在開市時賣出，同一個開市再買下一隻。昨日收市時仍持有的（包括當日期滿的一隻）不會再買。
 對照：同一批可以選的公司、同樣做法的 200 套隨機評分，以及標準普爾 500 指數（連股息）。
-另有四個參考戶口，只作記錄，沒有合格標準：
+另有六個參考戶口，只作記錄，沒有合格標準：
 「丙」：買賣與甲完全相同，但每次買入只用戶口總值的 5%，即約一半資金（第九十八輪的做法）。
 「丁」：揀股及買入次序與甲相同，但期滿仍然虧蝕，就等到扣除收費後不蝕才賣，最長 120 日（第一百零三輪合格的做法）。
 「戊」：與丁相同，另外每日收市後看一次，扣除收費後賺夠 3% 就在下一個開市賣出（第一百零八輪合格的做法）。
 「己」：最穩守的組合（第一百一十五輪）。賣法與戊相同，但每次買入只用戶口總值的 5%；而且標準普爾 500 指數（連股息）收市低於 200 日平均線，下一個開市就不買入，返回線上才補買，手上的股票照原有賣法。
-丁、戊及己的勝率主要由賣法決定，所以同樣列出 200 套隨機評分用同一賣法的結果；已過 60 日而仍未賣出的，另外當作輸計一次。
+「庚」：資金只分為 5 份，每 12 個交易日用一份買入一隻，各持有 60 日（第一百四十九輪通過核對的做法）。
+「辛」：資金只分為 5 份，賣法與戊相同（第一百四十九輪通過核對的做法）。
+丁、戊、己及辛的勝率主要由賣法決定，所以同樣列出 200 套隨機評分用同一賣法的結果；已過 60 日而仍未賣出的，另外當作輸計一次。
 每次都由頭重新計算，不用保存狀態。這個程式不會連接券商，也不會落單。
 用法：python stocks_data.py --raw 全新資料夾 --out 任意名稱.npz --start 2025-01-01      下載最新股價
       python win_data.py --raw 同一資料夾 --out 資料夾 --start 2018-06-01
@@ -22,7 +24,8 @@ import forward_short as F, win_data as D, win_map as M, win_order as X, win_rate
 START, JUDGE, K, SETS, BACK = "2026-12-28", "2027-12-28", 10, 200, 20; WAYS = {"甲：各持有 60 日": dict(hold=60, step=6), "乙：短炒版，各持有 20 日": dict(hold=20, step=2)}
 HALF, PART = "丙：甲的買賣，但每次買入只用戶口總值的 5%", .5
 CALM = "己：戊的賣法，但每次買入只用戶口總值的 5%，而且標普 500 低於 200 日線就停止買入"
-LATER = {"丁：期滿仍然虧蝕，就等到不蝕才賣，最長 120 日": (None, 60, 120), "戊：賺 3% 就賣；期滿仍然虧蝕，就等到不蝕才賣，最長 120 日": (.03, 60, 120), CALM: (.03, 60, 120)}
+FIVE, FIVE_LATER = "庚：只買 5 隻，各持有 60 日", "辛：只買 5 隻，戊的賣法"; SIZE = {FIVE: 5, FIVE_LATER: 5}
+LATER = {"丁：期滿仍然虧蝕，就等到不蝕才賣，最長 120 日": (None, 60, 120), "戊：賺 3% 就賣；期滿仍然虧蝕，就等到不蝕才賣，最長 120 日": (.03, 60, 120), CALM: (.03, 60, 120), FIVE: (None, 60, 60), FIVE_LATER: (.03, 60, 120)}
 MAIN = "每邊 0.05%"; FEES = {MAIN: .0005, "每邊 0.20%": .002}                                                    # 戶口保留美元；每次兌換英鎊
 
 
@@ -51,14 +54,14 @@ def luck(b, can, first, j):
 
 
 def patient(b, s, can, i0, random):
-    """丁、戊及己。由第一日起用 win_map.plan 決定買賣，只用昨日或之前的收市價。strict：已過期滿日而仍未賣出的，當作輸。己另外看指數：low 是該日收市低於 200 日平均線，下一個開市就不買入。"""
+    """丁、戊、己、庚及辛。由第一日起用 win_map.plan 決定買賣，只用昨日或之前的收市價。庚及辛只分 5 份資金，每 12 日開始用一份。strict：已過期滿日而仍未賣出的，當作輸。己另外看指數：low 是該日收市低於 200 日平均線，下一個開市就不買入。"""
     T, out, name, day = len(b.days), {}, lambda i: str(b.names[i]), lambda t: str(b.days[t]); price = lambda t, i: float(b.AO[t, i] if np.isfinite(b.AO[t, i]) else b.AC[t, i]); fall = lambda v: float((np.r_[1., v] / np.maximum.accumulate(np.r_[1., v]) - 1).min())
     low = Y.alarms(SimpleNamespace(AC=b.AC.astype(float), spy=b.spy))["標普 500 低於 200 日線"]
     for n, (goal, hold, cap) in LATER.items():
-        more = cap + 5; part = PART if n == CALM else 1.; gate = np.r_[~low, np.zeros(more, bool)] if n == CALM else None; pn = longer(b, more); pad = lambda x, v: np.concatenate([x, np.full((more, x.shape[1]), v)]); ok = pad(can, False); r = {}
+        more = cap + 5; k = SIZE.get(n, K); part = PART if n == CALM else 1.; gate = np.r_[~low, np.zeros(more, bool)] if n == CALM else None; pn = longer(b, more); pad = lambda x, v: np.concatenate([x, np.full((more, x.shape[1]), v)]); ok = pad(can, False); r = {}
 
         def run(score, side):
-            deals = M.plan(pn, pad(score, np.nan), ok, i0, goal, hold, cap, K, side) if gate is None else [x[:5] for x in X.plan(pn, pad(score, np.nan), ok, i0, goal, hold, cap, K, side, gate=gate)]; v = P.account(pn, deals, i0, part, K, side, pooled=part < 1)[:T - i0]; sold = [x for x in deals if x[1] < T]; late = sum(x[0] < T <= x[1] and T - x[0] > hold for x in deals)
+            deals = M.plan(pn, pad(score, np.nan), ok, i0, goal, hold, cap, k, side) if gate is None else [x[:5] for x in X.plan(pn, pad(score, np.nan), ok, i0, goal, hold, cap, k, side, gate=gate)]; v = P.account(pn, deals, i0, part, k, side, pooled=part < 1)[:T - i0]; sold = [x for x in deals if x[1] < T]; late = sum(x[0] < T <= x[1] and T - x[0] > hold for x in deals)
             net = [(1 - side) * (float(b.AC[e, i]) if gone else (1 - side) * price(e, i)) / price(t, i) - 1 for t, e, _, i, gone in sold]; won = sum(q > 0 for q in net); return deals, v, net, won, late
         for f, side in FEES.items():
             deals, v, net, won, late = run(s, side); r[f] = dict(sold=len(net), late=late, win=won / len(net) if net else None, strict=won / (len(net) + late) if len(net) + late else None, net=float(np.mean(net)) if net else None)
