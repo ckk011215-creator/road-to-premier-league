@@ -1,6 +1,7 @@
 """第一百二十三輪：兩篇「AI 每日自動揀股」論文的日子，簡單規則可以做到多少；同一條規則長期又如何。只作描述，沒有合格標準。規則在計算之前寫在 WIN_RATE.md。
 用法：python win_papers.py daily   --data 資料夾 --out 資料夾      第一篇：每日開市換成 20 隻，按成交金額加權
       python win_papers.py monthly --data 資料夾 --out 資料夾      第二篇：每月第一個交易日開市換成 35 隻，平均投入
+      python win_papers.py friday  --data 資料夾 --out 資料夾      看過結果之後補充，只作核對：第二篇改用論文的日子（每月第一個星期五收市後決定），另列固定名單
 資料夾由 win_data.py 及 win_short.py 產生。結果寫入 results/win_rate_papers.json，只有統計數字。"""
 import argparse, fcntl, json, os, warnings
 import numpy as np
@@ -70,6 +71,11 @@ def every_month(days, first, last):
     m = np.array([str(d)[:7] for d in days]); start = np.flatnonzero(np.concatenate([[True], m[1:] != m[:-1]])); return np.array([x for x in start if first[:7] <= m[x] <= last[:7] and x > 0])
 
 
+def after_friday(days, first, last):
+    """每月第一個星期五收市後決定，下一個交易日開市換股；星期五休市，就用之前最近的一個交易日。"""
+    m = np.arange(np.datetime64(first[:7]), np.datetime64(last[:7]) + 1); f = np.busday_offset(m.astype("datetime64[D]"), 0, roll="forward", weekmask="Fri"); return np.searchsorted(np.array(days, "datetime64[D]"), f, side="right")
+
+
 def table(b, O, can, size, score, at, k, weigh, rules, extra=()):
     """各規則在同一段時間的成績。at：每次換股的開市；用前一日收市的資料決定。"""
     g, p, years = moves(O, at), at[:-1] - 1, (at[-1] - at[0]) / 252; z = size[p] if weigh else None; ways = {n: weights(score[n][p], can[p], k, z) for n in rules} | {n: weights(np.zeros(can[p].shape), can[p], can.shape[1], size[p] if n == ALL else None) for n in extra}; r = {}
@@ -110,6 +116,14 @@ def second(b, O, can, size, score):
     return r | {s: table(b, O, can, size, score, every_month(b.days, *x), MANY, False, score, (EVEN,)) for s, x in SPANS.items()} | {s: table(b, O, can, size, score, every_month(b.days, *x), MANY, False, (YEAR, MONTH), (EVEN,)) for s, x in EARLY.items()}
 
 
+def friday(b, O, can, size, score):
+    """第二篇，改用論文的日子。固定名單：這 19 個月之內，每次換股的時候都可以選的公司，與論文的做法相似。"""
+    at = after_friday(b.days, *MONTHS); g, same = moves(O, at), can & can[at - 1].all(0); r = {n: table(b, O, c, size, score, at, MANY, False, score, (EVEN,)) for n, c in (("當時的成分股", can), ("固定名單", same))}
+    for n, c in (("當時的成分股", can), ("固定名單", same)):
+        r[f"隨便買，{n}"] = spread(chance(c, g, at), {k: v["each"] for k, v in r[n].items()} | {"論文的 +2.18%": .0218})
+    return r | dict(月數=len(at) - 1, 固定名單公司數=int(same[at[0] - 1].sum()), 日子=[str(b.days[x - 1]) for x in at])
+
+
 if __name__ == "__main__":
-    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["daily", "monthly"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); a = ap.parse_args()
-    r = {a.stage: dict(daily=first, monthly=second)[a.stage](*world(a.data, a.out))}; merge(r); print(json.dumps(r, ensure_ascii=False, indent=1))
+    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["daily", "monthly", "friday"]); ap.add_argument("--data", required=True); ap.add_argument("--out", required=True); a = ap.parse_args()
+    r = {a.stage: dict(daily=first, monthly=second, friday=friday)[a.stage](*world(a.data, a.out))}; merge(r); print(json.dumps(r, ensure_ascii=False, indent=1))

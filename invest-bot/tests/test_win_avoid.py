@@ -61,6 +61,12 @@ class Papers(Avoid):
     def test_dates(self):
         d = np.array(pd.bdate_range("2024-08-28", "2024-12-10").strftime("%Y-%m-%d"), str); m = P.every_month(d, "2024-09-01", "2024-11-01"); self.assertEqual(d[m].tolist(), ["2024-09-02", "2024-10-01", "2024-11-01"]); self.assertEqual(d[P.every_month(d, "2024-08-01", "2030-01-01")].tolist(), ["2024-09-02", "2024-10-01", "2024-11-01", "2024-12-02"]); self.assertEqual(d[P.every_day(d, "2024-09-02", "2024-09-05")].tolist(), ["2024-09-02", "2024-09-03", "2024-09-04", "2024-09-05"])
 
+    def test_first_fridays(self):
+        d = np.array([x for x in pd.bdate_range("2026-01-02", "2026-06-10").strftime("%Y-%m-%d") if x != "2026-04-03"], str); a = P.after_friday(d, "2026-01-01", "2026-05-01"); self.assertEqual(d[a - 1].tolist(), ["2026-01-02", "2026-02-06", "2026-03-06", "2026-04-02", "2026-05-01"]); self.assertEqual(d[a].tolist()[2:4], ["2026-03-09", "2026-04-06"])
+        b, O, can, size, score = self.data(P)
+        with mock.patch.object(P, "MONTHS", ("2011-03-01", "2012-06-01")):
+            r = P.friday(b, O, can, size, score); self.assertEqual(r["月數"], 15); self.assertLessEqual(r["固定名單公司數"], can.sum(1).max()); self.assertAlmostEqual(r["隨便買，固定名單"]["50"], r["固定名單"][P.EVEN]["each"], places=3)
+
     def test_table_matches_a_slow_check(self):
         b, O, can, size, score = self.data(P); at = P.every_month(b.days, "2011-03-01", "2012-06-01"); r = P.table(b, O, can, size, score, at, 35, False, score, (P.EVEN, P.ALL)); v, x = 1., score[P.YEAR]
         for a, z in zip(at[:-1], at[1:]):
