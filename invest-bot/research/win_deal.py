@@ -1,6 +1,7 @@
 """第一百四十八輪：買已經公布被收購的公司，等待收購完成。規則在計算之前寫在 WIN_RATE.md。
 用法：python win_deal.py real  --data 資料夾 --out 資料夾 --rate 利率檔 --span old 或 new
       python win_deal.py judge
+      python win_deal.py hold  --data 資料夾 --out 資料夾 --rate 利率檔 --span old 或 new      看過結果之後的補充：跌 5% 不賣，一直等到完成，最長 250 日
 資料夾由 win_data.py、win_filings.py 及 win_short.py 產生；利率檔是 CSV，要有 Date 及 TBILL3M（百分比）兩欄。結果寫入 results/win_rate_deal.json，只有統計數字。"""
 import argparse, fcntl, gzip, heapq, json, os, warnings
 import numpy as np
@@ -112,5 +113,7 @@ def judge(r):
 
 
 if __name__ == "__main__":
-    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["real", "judge"]); ap.add_argument("--data"); ap.add_argument("--out"); ap.add_argument("--rate"); ap.add_argument("--span", choices=["old", "new"]); a = ap.parse_args()
-    r = {"judged": judge(json.load(open(f"{HERE}/results/win_rate_deal.json")))} if a.stage == "judge" else {a.span: real(a.data, a.out, a.rate, a.span)}; merge(r); print(json.dumps(r, ensure_ascii=False, indent=1))
+    warnings.simplefilter("ignore"); ap = argparse.ArgumentParser(); ap.add_argument("stage", choices=["real", "judge", "hold"]); ap.add_argument("--data"); ap.add_argument("--out"); ap.add_argument("--rate"); ap.add_argument("--span", choices=["old", "new"]); a = ap.parse_args()
+    if a.stage == "hold":
+        STOP = 1.                                                                                                                 # 股價不會跌到零，等於不設止蝕
+    r = {"judged": judge(json.load(open(f"{HERE}/results/win_rate_deal.json")))} if a.stage == "judge" else {a.span + ("_hold" if a.stage == "hold" else ""): real(a.data, a.out, a.rate, a.span)}; merge(r); print(json.dumps(r, ensure_ascii=False, indent=1))
