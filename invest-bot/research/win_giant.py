@@ -3,7 +3,7 @@
 資料夾由 win_data.py、win_short.py 及 win_filings.py 產生。結果寫入 results/win_rate_giant.json，只有統計數字及代號。"""
 import argparse, itertools, json, os, warnings
 import numpy as np
-import win_core as C, win_short as H
+import win_core as C
 
 HERE = os.path.dirname(os.path.abspath(__file__)); SIZES, STEPS, YEAR = (3, 5, 10, 20), {"每年換一次": 250, "每季換一次": 60, "買入之後不再換": 10 ** 6}, 250; EVEN, BIG = "平均分配", "按公司大小分配"; REST = "第 11 至 50 名，平均分配，每年換一次"
 
@@ -35,7 +35,7 @@ def yearly(pn, V, can, m, first, n=10):
 def tell(data, out):
     r = {}
     for span in ("old", "new"):
-        pn, i0, m = C.load(data, out, span); V = C.value(data, out, pn); can = pn.full & H.moving(pn.AC); r[span] = every(pn, V, can, i0, m)
+        pn, i0, m = C.load(data, out, span); V = C.value(data, out, pn); can = pn.full; r[span] = every(pn, V, can, i0, m)
     return r | dict(yearly=yearly(pn, V, can, m, 2011))
 
 
