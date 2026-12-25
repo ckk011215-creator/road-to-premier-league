@@ -29,10 +29,10 @@ def swap(s, seed, spy, tries=80):
     return np.where(miss, np.nanmedian(s, 1)[:, None], out)
 
 
-def accounts(pn, can, scores, i0, m):
+def accounts(pn, can, scores, i0, m, ways=WAYS):
     """每種玩法 108 個設定的中位數。"""
     r = {}
-    for n, (rule, k) in WAYS.items():
+    for n, (rule, k) in ways.items():
         x = []
         for h, s, ok, i in X.settings(scores, can, i0, None):
             g, d, c = X.days(rule, h); deals = X.plan(pn, s, ok, i, g, d, c, k=k); v = X.account(pn, deals, i, k=k)[d // k * (k - 1) - 1:]; w = m[-len(v):]; year = lambda y: (y[-1] / y[0]) ** (252 / len(y)) - 1; net = np.array([X.money(pn, e, j, gone, p) * (1 - X.SIDE) / X.W.price(pn, t, j) - 1 for t, e, _, j, gone, p in deals if e < pn.T]); x.append((year(v), year(v) - year(w), (net > 0).mean(), (v / np.maximum.accumulate(v) - 1).min()))
